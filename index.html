@@ -446,7 +446,7 @@ function syncMarkerKey(uid, pid) {
   return `voicetodo_fb_synced_${uid}_${pid}`;
 }
 
-function attachFirebaseProfile() {
+async function attachFirebaseProfile() {
   detachCloud();
   if (!fbUser || !fbDb) {
     cloudState = fbSdkReady ? "signed_out" : "local";
@@ -463,6 +463,23 @@ function attachFirebaseProfile() {
   const localCopy = JSON.parse(JSON.stringify(D));
   let alreadySyncedBefore = false;
   try { alreadySyncedBefore = localStorage.getItem(syncMarkerKey(uid, pid)) === "1"; } catch (e) {}
+
+  // 先確認這個雲端空間是否「完全空白」：只要雲端已經有任何資料，絕不自動合併另一支手機的本機資料（避免兩個人混在一起！）
+  let allowFirstUpload = false;
+  if (!alreadySyncedBefore) {
+    try {
+      const checks = await Promise.all(KINDS.map(k => ref.collection(k).limit(1).get({ source: "server" })));
+      if (mySeq !== attachSeq) return;
+      const profileHasAnyCloudData = checks.some(s => !s.empty);
+      allowFirstUpload = !profileHasAnyCloudData;
+      if (profileHasAnyCloudData) {
+        try { localStorage.setItem(`voicetodo_pre_cloud_backup_${pid}`, JSON.stringify({ app: "voicetodo", v: 1, at: new Date().toISOString(), data: localCopy })); } catch (e) {}
+      }
+    } catch (e) {
+      allowFirstUpload = false;
+    }
+  }
+
   const seen = {};
   let left = KINDS.length;
   syncTimer = setTimeout(() => {
@@ -485,23 +502,11 @@ function attachFirebaseProfile() {
         seen[kind] = true;
         const localItems = Object.values(localCopy[kind] || {});
         const cloudHasData = Object.keys(next).length > 0;
-        if (!cloudHasData && localItems.length) {
-          // 第一次用雲端：把手機現有資料安全上傳
+        if (allowFirstUpload && !cloudHasData && localItems.length) {
+          // 僅限這個雲端空間完全空白時，才把本機資料初次上傳
           base = ref;
           for (const o of localItems) {
             if (!o || !o.id) continue;
-            next[o.id] = o;
-            const docId = safeDocId(o.id);
-            const copy = toFirestoreDoc(o);
-            queue(kind, docId, () => ref.collection(kind).doc(docId).set(copy));
-          }
-        } else if (cloudHasData && !alreadySyncedBefore && localItems.length) {
-          // 新裝置初次登入但手機裡已有未同步資料：安全合併，絕不清空舊資料
-          base = ref;
-          for (const o of localItems) {
-            if (!o || !o.id || next[o.id]) continue;
-            if (kind === "classes" && isDefaultSeedClass(o.id, o)) continue;
-            if (kind === "meta" && o.id === "settings" && next.settings) continue;
             next[o.id] = o;
             const docId = safeDocId(o.id);
             const copy = toFirestoreDoc(o);
@@ -591,6 +596,64 @@ function switchProfile(pid) {
   toast(`已切換到 ${profileLabel(pid)} 的空間`, "proud");
 }
 
+async function clearProfileCloudAndLocal() {
+  const pid = profileId;
+  const wasLoggedIn = !!(fbUser && fbDb);
+  const uid = fbUser && fbUser.uid;
+  detachCloud();
+  D = emptyData();
+  selClass = null;
+  saveLocal();
+  if (wasLoggedIn && uid) {
+    const ref = fbDb.doc(`users/${uid}/profiles/${pid}`);
+    const refs = [];
+    for (const kind of KINDS) {
+      const snap = await ref.collection(kind).get();
+      snap.forEach(d => refs.push(d.ref));
+    }
+    for (let i = 0; i < refs.length; i += 400) {
+      const batch = fbDb.batch();
+      for (const r of refs.slice(i, i + 400)) batch.delete(r);
+      await batch.commit();
+    }
+  }
+}
+
+async function replaceProfileWithBackup(data) {
+  const pid = profileId;
+  const wasLoggedIn = !!(fbUser && fbDb);
+  const uid = fbUser && fbUser.uid;
+  await clearProfileCloudAndLocal();
+  let n = 0;
+  const items = [];
+  for (const k of KINDS) {
+    for (const o of Object.values(data[k] || {})) {
+      if (!o || !o.id) continue;
+      D[k][o.id] = o;
+      items.push([k, safeDocId(o.id), toFirestoreDoc(o)]);
+      n++;
+    }
+  }
+  saveLocal();
+  if (wasLoggedIn && uid) {
+    const ref = fbDb.doc(`users/${uid}/profiles/${pid}`);
+    for (let i = 0; i < items.length; i += 400) {
+      const batch = fbDb.batch();
+      for (const [kind, docId, payload] of items.slice(i, i + 400)) {
+        batch.set(ref.collection(kind).doc(docId), payload);
+      }
+      await batch.commit();
+    }
+    try { localStorage.setItem(syncMarkerKey(uid, pid), "1"); } catch (e) {}
+    attachFirebaseProfile();
+  } else {
+    ensureSeeds();
+    generateRecurring();
+    render();
+  }
+  return n;
+}
+
 async function pushAllLocalToCloud() {
   if (!fbUser || !fbDb) { toast("請先登入雲端帳號", "worried"); return; }
   const ref = fbDb.doc(`users/${fbUser.uid}/profiles/${profileId}`);
@@ -661,12 +724,23 @@ function openCloudSheet() {
       </div>
       <button class="btn ghost" style="width:100%;margin-top:6px" id="cPush">📤 把目前手機資料強制同步到雲端</button>
       <button class="btn ghost" style="width:100%;margin-top:8px" id="cReload">🔄 重新同步雲端資料</button>
+      <button class="btn danger" style="width:100%;margin-top:8px" id="cClear">🧹 清空「${esc(profileLabel(profileId))}」的空間</button>
       <button class="btn danger" style="width:100%;margin-top:10px" id="cOut">登出雲端帳號</button>`);
     $("#x").onclick = closeSheet;
     $("#cProfA").onclick = () => { switchProfile("ashley"); closeSheet(); };
     $("#cProfI").onclick = () => { switchProfile("isis"); closeSheet(); };
     $("#cPush").onclick = async () => { $("#cPush").disabled = true; await pushAllLocalToCloud(); $("#cPush").disabled = false; };
     $("#cReload").onclick = () => { attachFirebaseProfile(); closeSheet(); toast("正在重新同步雲端…", "cozy"); };
+    $("#cClear").onclick = async () => {
+      const other = profileId === "ashley" ? "Isis" : "Ashley";
+      if (!(await ask(`確定要清空「${profileLabel(profileId)}」的本機與雲端所有資料？（不會影響 ${other}；清空後可到 ⚙️ 設定 → 匯入備份還原）`, "確定清空"))) { openCloudSheet(); return; }
+      try {
+        await clearProfileCloudAndLocal();
+        if (fbUser) attachFirebaseProfile(); else { ensureSeeds(); render(); }
+        closeSheet();
+        toast(`已清空 ${profileLabel(profileId)} 的空間`, "cozy");
+      } catch (e) { toast("清空失敗：" + friendlyAuthErr(e), "worried"); }
+    };
     $("#cOut").onclick = async () => {
       if (!(await ask("登出後會暫停雲端同步（雲端資料都會留著，隨時可再登入）？", "登出"))) { openCloudSheet(); return; }
       await fbAuth.signOut();
@@ -677,7 +751,13 @@ function openCloudSheet() {
   }
 
   openSheet(`<h3>☁️ 開啟免費雲端同步 <button class="iconbtn" id="x">✕</button></h3>
-    <div class="hint" style="margin-bottom:12px">登入後，<b>Ashley</b> 和 <b>Isis</b> 的資料都會各自自動存到你的免費 Firebase 雲端，重新整理、清快取或換手機都不會不見！<br>手機裡原本的資料也會自動合併保留，不會被蓋掉。</div>
+    <div class="field"><label>第 1 步：先選你是哪一位？（避免兩個人資料混到）</label>
+      <div class="two">
+        <button type="button" class="btn ${profileId === "ashley" ? "" : "ghost"}" id="loginProfA">🙋‍♀️ 我是 Ashley</button>
+        <button type="button" class="btn ${profileId === "isis" ? "" : "ghost"}" id="loginProfI">🙋‍♀️ 我是 Isis</button>
+      </div>
+    </div>
+    <div class="hint" style="margin-bottom:12px">登入後會直接進入「<b id="loginProfName">${esc(profileLabel(profileId))}</b>」的專屬雲端空間，不會蓋掉或混到另一位！</div>
     <button class="btn" style="width:100%" id="gLogin">🔵 用 Google 帳號一鍵登入</button>
     <div class="auth-sep">或用 Email＋密碼（iPhone 主畫面最穩）</div>
     <div class="field"><label>Email</label><input id="aEmail" type="email" autocomplete="email" placeholder="例如：milkway0521@gmail.com"></div>
@@ -689,6 +769,22 @@ function openCloudSheet() {
     </div>
     <button type="button" class="btn ghost small" style="width:100%;margin-top:10px" id="eReset">忘記密碼？寄重設信到信箱</button>`);
   $("#x").onclick = closeSheet;
+  const pickLoginProf = pid => {
+    if (profileId !== pid) {
+      saveLocal();
+      profileId = pid;
+      try { localStorage.setItem(PROF_LS, pid); } catch (e) {}
+      selClass = null;
+      loadLocal(pid);
+      updateTopUI();
+      render();
+    }
+    $("#loginProfA").className = "btn " + (profileId === "ashley" ? "" : "ghost");
+    $("#loginProfI").className = "btn " + (profileId === "isis" ? "" : "ghost");
+    $("#loginProfName").textContent = profileLabel(profileId);
+  };
+  $("#loginProfA").onclick = () => pickLoginProf("ashley");
+  $("#loginProfI").onclick = () => pickLoginProf("isis");
   const setErr = msg => { const el = $("#aErr"); if (el) el.textContent = msg || ""; };
   const setBusy = b => ["#gLogin","#eLogin","#eReg","#eReset"].forEach(s => { const el = $(s); if (el) el.disabled = b; });
 
@@ -1741,15 +1837,31 @@ function openSettings() {
   $("#bCloud").onclick = openCloudSheet;
   $("#bCopy").onclick = () => copyText(JSON.stringify({ app: "voicetodo", v: 1, profile: profileId, at: new Date().toISOString(), data: D }), `${profileLabel(profileId)} 的備份已複製，貼到備忘錄或 LINE 給自己存著`);
   $("#bImp").onclick = () => {
-    openSheet(`<h3>匯入備份（${esc(profileLabel(profileId))}）</h3><div class="field"><textarea id="impT" rows="6" placeholder="把之前複製的備份貼在這裡"></textarea></div>
-      <div class="hint">會匯入到「<b>${esc(profileLabel(profileId))}</b>」的空間（不會影響另一位）。匯入採「合併」方式：相同項目以備份為準，其他保留；若已登入雲端也會自動同步上去。</div>
-      <div class="two" style="margin-top:10px"><button class="btn ghost" id="impNo">取消</button><button class="btn" id="impOk">匯入</button></div>`);
+    const other = profileId === "ashley" ? "Isis" : "Ashley";
+    openSheet(`<h3>匯入備份（${esc(profileLabel(profileId))}）<button class="iconbtn" id="impX">✕</button></h3><div class="field"><textarea id="impT" rows="6" placeholder="把之前複製的備份貼在這裡"></textarea></div>
+      <div class="hint">目前目標空間：「<b>${esc(profileLabel(profileId))}</b>」（完全不會影響 ${other}）。<br>• <b>🧹 清空並乾淨還原</b>：先把「${esc(profileLabel(profileId))}」原本混到的資料清乾淨，再還原這份備份。<br>• <b>📥 合併匯入</b>：保留現有資料再合併備份。</div>
+      <button class="btn" style="width:100%;margin-top:10px" id="impReplace">🧹 清空「${esc(profileLabel(profileId))}」並乾淨還原</button>
+      <div class="two" style="margin-top:8px"><button class="btn ghost" id="impNo">取消</button><button class="btn ghost" id="impOk">📥 合併匯入</button></div>`);
+    $("#impX").onclick = closeSheet;
     $("#impNo").onclick = openSettings;
+    $("#impReplace").onclick = async () => {
+      try {
+        const j = JSON.parse($("#impT").value); const data = j.data || j;
+        if (!data || typeof data !== "object") throw new Error("bad");
+        $("#impReplace").disabled = true; $("#impOk").disabled = true;
+        const n = await replaceProfileWithBackup(data);
+        closeSheet(); toast(`已乾淨還原 ${profileLabel(profileId)} 的 ${n} 筆資料 ☁️`, "proud");
+      } catch (e) {
+        if ($("#impReplace")) $("#impReplace").disabled = false;
+        if ($("#impOk")) $("#impOk").disabled = false;
+        toast("格式不對或還原失敗，請確認貼上完整的備份文字", "worried");
+      }
+    };
     $("#impOk").onclick = () => {
       try {
         const j = JSON.parse($("#impT").value); const data = j.data || j; let n = 0;
         for (const k of KINDS) for (const o of Object.values(data[k] || {})) if (o && o.id) { put(k, o); n++; }
-        closeSheet(); toast(`匯入了 ${n} 筆`, "proud");
+        closeSheet(); toast(`合併匯入了 ${n} 筆`, "proud");
       } catch (e) { toast("格式不對，請貼完整的備份", "worried"); }
     };
   };
