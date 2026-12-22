@@ -131,13 +131,33 @@ section.tab.on{display:block}
 .mic.live{background:var(--red);color:#fff;animation:pulse 1s infinite}
 @keyframes pulse{50%{transform:scale(1.08)}}
 .peek{display:block;width:100%;text-align:left;margin-top:6px}
+.top-right{display:flex;align-items:center;gap:6px;flex:none}
+.prof-switch{display:inline-flex;background:var(--warm);border-radius:999px;padding:3px;gap:2px}
+.prof-switch button{padding:5px 10px;border-radius:999px;font-size:13px;font-weight:700;color:var(--muted);transition:.18s}
+.prof-switch button.on{background:var(--accent);color:#fff;box-shadow:0 1px 3px rgba(91,58,30,.2)}
+.cloud-pill{height:34px;padding:0 10px;border-radius:999px;font-size:12px;font-weight:700;background:var(--card);color:var(--brown);box-shadow:0 1px 3px rgba(91,58,30,.12);display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.cloud-pill.ok{background:#E6EFE6;color:var(--green)}
+.cloud-pill.need{background:var(--accent-soft);color:var(--accent)}
+@media (prefers-color-scheme: dark){ .cloud-pill.ok{background:#25362A} }
+@media (max-width:420px){ header.top h1{font-size:17px} .prof-switch button{padding:5px 8px;font-size:12px} .cloud-pill{padding:0 8px;font-size:12px} .iconbtn{width:34px;height:34px;font-size:17px} }
+.auth-sep{text-align:center;font-size:12px;color:var(--muted);margin:14px 0 10px;position:relative}
+.auth-sep::before,.auth-sep::after{content:"";position:absolute;top:50%;width:22%;height:1px;background:var(--line)}
+.auth-sep::before{left:0}.auth-sep::after{right:0}
+.auth-err{color:var(--red);font-size:13px;margin:8px 0;line-height:1.45}
 a{color:var(--accent)}
 </style>
 </head>
 <body>
 <header class="top">
   <h1>🐾 語音待辦</h1>
-  <button class="iconbtn" id="gear" aria-label="設定">⚙️</button>
+  <div class="top-right">
+    <div class="prof-switch" id="profSwitch" role="group" aria-label="切換身分">
+      <button type="button" data-prof="ashley" class="on">Ashley</button>
+      <button type="button" data-prof="isis">Isis</button>
+    </div>
+    <button type="button" class="cloud-pill need" id="cloudBtn" aria-label="雲端同步">☁️ 登入</button>
+    <button class="iconbtn" id="gear" aria-label="設定">⚙️</button>
+  </div>
 </header>
 
 <!-- 今天 -->
@@ -228,17 +248,29 @@ function dayLabel(k, withWord = true) {
   return base;
 }
 
-/* ========== 資料 ========== */
+/* ========== 資料與多身分（Ashley / Isis） ========== */
 const KINDS = ["tasks", "rules", "classes", "entries", "students", "sessions", "meta"];
-let D = { tasks:{}, rules:{}, classes:{}, entries:{}, students:{}, sessions:{}, meta:{} };
-const LS = "voicetodo_web_v1";
+const PROFILES = {
+  ashley: { id: "ashley", label: "Ashley", lsKey: "voicetodo_web_v1" },
+  isis:   { id: "isis",   label: "Isis",   lsKey: "voicetodo_web_v1_isis" }
+};
+const PROF_LS = "voicetodo_profile_v1";
+let profileId = "ashley";
+try {
+  const savedProf = localStorage.getItem(PROF_LS);
+  if (savedProf && PROFILES[savedProf]) profileId = savedProf;
+} catch (e) {}
+const curProfile = () => PROFILES[profileId] || PROFILES.ashley;
+const profileLabel = pid => (PROFILES[pid] ? PROFILES[pid].label : "Ashley");
+const emptyData = () => ({ tasks:{}, rules:{}, classes:{}, entries:{}, students:{}, sessions:{}, meta:{} });
+let D = emptyData();
 const DEFAULT_PERIODS = [[490,540],[550,600],[610,660],[670,720],[790,840],[850,900],[910,960],[970,1020]];
 const CLASS_COLORS = ["#D9782E","#3B7FD0","#4E9A5B","#8A5CC7","#D9443A","#C9A227"];
 const PRESET_TAGS = ["教學","會議","行政","家長","個案","個人"];
 function S() {
   const s = D.meta.settings || {};
   return {
-    name: s.name || "Ashley", style: s.style || "q",
+    name: s.name || curProfile().label, style: s.style || "q",
     periods: (s.periods && s.periods.length) ? s.periods : DEFAULT_PERIODS,
     times: s.times || ["07:30","12:05","14:10","19:00"],
     tipDone: !!s.tipDone
@@ -246,89 +278,414 @@ function S() {
 }
 function setS(patch) { put("meta", Object.assign({ id: "settings" }, D.meta.settings || {}, patch)); }
 
-function loadLocal() {
-  try { const j = JSON.parse(localStorage.getItem(LS) || "null"); if (j) for (const k of KINDS) D[k] = j[k] || {}; } catch (e) {}
+function loadLocal(pid = profileId) {
+  D = emptyData();
+  try {
+    const key = (PROFILES[pid] || PROFILES.ashley).lsKey;
+    const j = JSON.parse(localStorage.getItem(key) || "null");
+    if (j) for (const k of KINDS) D[k] = j[k] || {};
+  } catch (e) {}
 }
-let saveTimer;
 function saveLocal() {
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => { try { localStorage.setItem(LS, JSON.stringify(D)); } catch (e) {} }, 150);
+  try { localStorage.setItem(curProfile().lsKey, JSON.stringify(D)); } catch (e) {}
 }
+window.addEventListener("pagehide", saveLocal);
+window.addEventListener("beforeunload", saveLocal);
 
-/* 雲端（Claude 帳號）＋ 手機本機備援 */
+/* ========== Firebase 免費雲端同步（Ashley / Isis 獨立空間） ========== */
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyDzvlLe1X91G0VhwCIcLZFirj-RRQS2fuY",
+  authDomain: "voicetodo-847e7.firebaseapp.com",
+  projectId: "voicetodo-847e7",
+  storageBucket: "voicetodo-847e7.firebasestorage.app",
+  messagingSenderId: "383996566399",
+  appId: "1:383996566399:web:57b53e44665f9664a5984a"
+};
+const FB_SDK_VER = "10.14.1";
+let fbAuth = null, fbDb = null, fbUser = null, fbSdkReady = false, fbLoadErr = "";
 let base = null, cloudState = "checking", cloudReady = false;
+let unsubs = [], syncTimer = null, syncPoll = null, attachSeq = 0;
 const early = [];      // 雲端還沒準備好前新增的
 const chains = {};
+
+function updateTopUI() {
+  document.querySelectorAll("#profSwitch [data-prof]").forEach(b => {
+    b.classList.toggle("on", b.dataset.prof === profileId);
+  });
+  const btn = $("#cloudBtn");
+  if (!btn) return;
+  btn.classList.remove("ok", "need");
+  if (cloudState === "cloud") {
+    btn.classList.add("ok");
+    btn.textContent = "☁️ 已同步";
+  } else if (cloudState === "checking" || cloudState === "slow") {
+    btn.textContent = "☁️ 同步中";
+  } else if (cloudState === "signed_out") {
+    btn.classList.add("need");
+    btn.textContent = "☁️ 登入";
+  } else {
+    btn.textContent = "📱 本機";
+  }
+}
+
 function put(kind, obj) {
-  D[kind][obj.id] = obj; saveLocal();
-  if (base) queue(kind, obj.id, () => base.collection(kind).doc(obj.id).set(JSON.parse(JSON.stringify(obj))));
-  else if (cloudState === "checking") early.push([kind, obj.id]);
+  D[kind][obj.id] = obj;
+  saveLocal();
+  if (base) {
+    const ref = base;
+    const payload = JSON.parse(JSON.stringify(obj));
+    queue(kind, obj.id, () => ref.collection(kind).doc(obj.id).set(payload));
+  } else if (fbUser && (cloudState === "checking" || cloudState === "slow")) {
+    early.push([profileId, kind, obj.id]);
+  }
   scheduleRender();
 }
 function del(kind, id) {
-  delete D[kind][id]; saveLocal();
-  if (base) queue(kind, id, () => base.collection(kind).doc(id).delete());
+  delete D[kind][id];
+  saveLocal();
+  if (base) {
+    const ref = base;
+    queue(kind, id, () => ref.collection(kind).doc(id).delete());
+  }
   scheduleRender();
 }
 function queue(kind, id, fn) {
-  const k = kind + "/" + id;
+  const k = profileId + "/" + kind + "/" + id;
   chains[k] = (chains[k] || Promise.resolve()).then(fn).catch(e => {
     const c = e && e.code;
-    if (c === "unavailable") { setTimeout(() => { if (base) queue(kind, id, fn); }, 1500 + Math.random() * 1500); }
-    else if (c === "quota_exceeded") toast("雲端空間滿了，請刪掉一些舊資料", "worried");
-    else if (c === "invalid_argument" || c === "revoked" || c === "not_granted" || c === "capability_disabled") goLocal();
+    if (c === "unavailable") {
+      setTimeout(() => { if (base) queue(kind, id, fn); }, 1800 + Math.random() * 1500);
+    } else if (c === "resource-exhausted" || c === "quota_exceeded") {
+      toast("雲端額度暫時滿了，資料已先存手機", "worried");
+    } else if (c === "permission-denied" || c === "unauthenticated") {
+      goLocal("signed_out");
+    }
   });
 }
-function goLocal() { base = null; cloudState = "local"; cloudReady = false; scheduleRender(); }
+function detachCloud() {
+  attachSeq++;
+  clearTimeout(syncTimer); syncTimer = null;
+  clearInterval(syncPoll); syncPoll = null;
+  for (const u of unsubs.splice(0)) { try { u(); } catch (e) {} }
+  base = null; cloudReady = false;
+  early.length = 0;
+}
+function goLocal(state = "local") {
+  detachCloud();
+  cloudState = state;
+  updateTopUI();
+  scheduleRender();
+}
 
-async function initCloud() {
-  try {
-    if (!window.claude || !window.claude.use) { cloudState = "local"; return; }
-    const [db, user] = await Promise.all([window.claude.use("db"), window.claude.use("user")]);
-    if (!db || !user) { cloudState = "local"; scheduleRender(); return; }
-    const can = await user.can("data.write");
-    const id = await user.id();
-    if (!id || can === false) { cloudState = "local"; scheduleRender(); return; }
-    const ref = db.doc("data/users/" + id + "/app");
-    const seen = {};
-    let left = KINDS.length;
-    const timer = setTimeout(() => { if (!cloudReady) { cloudState = "slow"; scheduleRender(); } }, 10000);
-    const localCopy = JSON.parse(JSON.stringify(D));
-    for (const kind of KINDS) {
-      ref.collection(kind).onSnapshot(snap => {
-        if (snap.metadata.fromCache && snap.empty) return;
-        const first = !seen[kind] && !snap.metadata.fromCache;
-        if (first) {
-          seen[kind] = true;
-          if (snap.empty && Object.keys(localCopy[kind]).length) {
-            // 第一次用雲端：把手機裡的資料搬上去
-            base = ref;
-            for (const o of Object.values(localCopy[kind])) queue(kind, o.id, () => ref.collection(kind).doc(o.id).set(o));
-            return;
+function isDefaultSeedClass(id, o) {
+  return /^c[1-4]$/.test(id) && o && /^任課班 [A-D]$/.test(o.name || "");
+}
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = src;
+    s.async = false;
+    s.onload = resolve;
+    s.onerror = () => reject(new Error("無法載入 " + src));
+    document.head.appendChild(s);
+  });
+}
+async function ensureFirebaseSDK() {
+  if (fbSdkReady && window.firebase && firebase.apps && firebase.apps.length) return true;
+  const cdn = `https://www.gstatic.com/firebasejs/${FB_SDK_VER}/`;
+  await loadScript(cdn + "firebase-app-compat.js");
+  await loadScript(cdn + "firebase-auth-compat.js");
+  await loadScript(cdn + "firebase-firestore-compat.js");
+  if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
+  fbAuth = firebase.auth();
+  fbDb = firebase.firestore();
+  try { await fbDb.enablePersistence({ synchronizeTabs: true }); } catch (e) {}
+  fbSdkReady = true;
+  return true;
+}
+
+function syncMarkerKey(uid, pid) {
+  return `voicetodo_fb_synced_${uid}_${pid}`;
+}
+
+function attachFirebaseProfile() {
+  detachCloud();
+  if (!fbUser || !fbDb) {
+    cloudState = fbSdkReady ? "signed_out" : "local";
+    updateTopUI();
+    scheduleRender();
+    return;
+  }
+  const mySeq = ++attachSeq;
+  const uid = fbUser.uid;
+  const pid = profileId;
+  cloudState = "checking";
+  updateTopUI();
+  const ref = fbDb.doc(`users/${uid}/profiles/${pid}`);
+  const localCopy = JSON.parse(JSON.stringify(D));
+  let alreadySyncedBefore = false;
+  try { alreadySyncedBefore = localStorage.getItem(syncMarkerKey(uid, pid)) === "1"; } catch (e) {}
+  const seen = {};
+  let left = KINDS.length;
+  syncTimer = setTimeout(() => {
+    if (mySeq === attachSeq && !cloudReady) { cloudState = "slow"; updateTopUI(); scheduleRender(); }
+  }, 8000);
+
+  for (const kind of KINDS) {
+    const unsub = ref.collection(kind).onSnapshot({ includeMetadataChanges: true }, snap => {
+      if (mySeq !== attachSeq) return;
+      if (snap.metadata.fromCache && snap.empty) return;
+      const fromServer = !snap.metadata.fromCache;
+      const firstServer = !seen[kind] && fromServer;
+      const next = {};
+      for (const d of snap.docs) next[d.id] = d.data();
+
+      if (firstServer) {
+        seen[kind] = true;
+        const localItems = Object.values(localCopy[kind] || {});
+        const cloudHasData = Object.keys(next).length > 0;
+        if (!cloudHasData && localItems.length) {
+          // 第一次用雲端：把手機現有資料安全上傳
+          base = ref;
+          for (const o of localItems) {
+            if (!o || !o.id) continue;
+            next[o.id] = o;
+            const copy = JSON.parse(JSON.stringify(o));
+            queue(kind, o.id, () => ref.collection(kind).doc(o.id).set(copy));
+          }
+        } else if (cloudHasData && !alreadySyncedBefore && localItems.length) {
+          // 新裝置初次登入但手機裡已有未同步資料：安全合併，絕不清空舊資料
+          base = ref;
+          for (const o of localItems) {
+            if (!o || !o.id || next[o.id]) continue;
+            if (kind === "classes" && isDefaultSeedClass(o.id, o)) continue;
+            if (kind === "meta" && o.id === "settings" && next.settings) continue;
+            next[o.id] = o;
+            const copy = JSON.parse(JSON.stringify(o));
+            queue(kind, o.id, () => ref.collection(kind).doc(o.id).set(copy));
           }
         }
-        const next = {};
-        for (const d of snap.docs) next[d.id] = d.data();
-        D[kind] = next; saveLocal(); scheduleRender();
-        if (first) {
-          left--;
-          if (left === 0) onCloudReady(ref, timer);
-        }
-      }, () => { goLocal(); });
+        left--;
+      }
+
+      D[kind] = next;
+      saveLocal();
+      scheduleRender();
+      if (firstServer && left <= 0) onCloudReady(ref, uid, pid, mySeq);
+    }, err => {
+      if (mySeq !== attachSeq) return;
+      if (err && (err.code === "permission-denied" || err.code === "unauthenticated")) {
+        goLocal("signed_out");
+      } else {
+        goLocal("local");
+      }
+    });
+    unsubs.push(unsub);
+  }
+
+  syncPoll = setInterval(() => {
+    if (mySeq !== attachSeq || cloudReady || cloudState === "local" || cloudState === "signed_out") {
+      clearInterval(syncPoll); syncPoll = null; return;
     }
-    // 空集合時，seen 已設但不會再遞減，所以另外檢查
-    const poll = setInterval(() => {
-      if (cloudReady || cloudState === "local") { clearInterval(poll); return; }
-      if (KINDS.every(k => seen[k])) { clearInterval(poll); onCloudReady(ref, timer); }
-    }, 300);
-  } catch (e) { cloudState = "local"; scheduleRender(); }
+    if (KINDS.every(k => seen[k])) {
+      clearInterval(syncPoll); syncPoll = null;
+      onCloudReady(ref, uid, pid, mySeq);
+    }
+  }, 300);
 }
-function onCloudReady(ref, timer) {
-  if (cloudReady) return;
-  clearTimeout(timer);
+
+function onCloudReady(ref, uid, pid, mySeq) {
+  if (mySeq !== attachSeq || cloudReady) return;
+  clearTimeout(syncTimer); syncTimer = null;
   base = ref; cloudReady = true; cloudState = "cloud";
-  for (const [kind, id] of early.splice(0)) { const o = D[kind][id]; if (o) put(kind, o); }
-  ensureSeeds(); generateRecurring(); scheduleRender();
+  try { localStorage.setItem(syncMarkerKey(uid, pid), "1"); } catch (e) {}
+  for (const [p, kind, id] of early.splice(0)) {
+    if (p === pid && D[kind][id]) put(kind, D[kind][id]);
+  }
+  ensureSeeds();
+  generateRecurring();
+  updateTopUI();
+  scheduleRender();
+}
+
+async function initFirebaseCloud() {
+  updateTopUI();
+  try {
+    await ensureFirebaseSDK();
+    fbAuth.onAuthStateChanged(user => {
+      fbUser = user || null;
+      if (fbUser) {
+        attachFirebaseProfile();
+      } else {
+        goLocal("signed_out");
+        ensureSeeds();
+        generateRecurring();
+        scheduleRender();
+      }
+    });
+  } catch (e) {
+    fbLoadErr = e && e.message ? e.message : "離線模式";
+    goLocal("local");
+  }
+}
+
+function switchProfile(pid) {
+  if (!PROFILES[pid] || pid === profileId) return;
+  saveLocal();
+  detachCloud();
+  profileId = pid;
+  try { localStorage.setItem(PROF_LS, pid); } catch (e) {}
+  selClass = null;
+  loadLocal(pid);
+  ensureSeeds();
+  generateRecurring();
+  updateTopUI();
+  if (fbUser) {
+    attachFirebaseProfile();
+  } else {
+    render();
+  }
+  toast(`已切換到 ${profileLabel(pid)} 的空間`, "proud");
+}
+
+async function pushAllLocalToCloud() {
+  if (!fbUser || !fbDb) { toast("請先登入雲端帳號", "worried"); return; }
+  const ref = fbDb.doc(`users/${fbUser.uid}/profiles/${profileId}`);
+  let n = 0;
+  try {
+    for (const kind of KINDS) {
+      for (const o of Object.values(D[kind] || {})) {
+        if (!o || !o.id) continue;
+        await ref.collection(kind).doc(o.id).set(JSON.parse(JSON.stringify(o)));
+        n++;
+      }
+    }
+    try { localStorage.setItem(syncMarkerKey(fbUser.uid, profileId), "1"); } catch (e) {}
+    toast(`已將 ${profileLabel(profileId)} 的 ${n} 筆資料備份上雲端 ☁️`, "proud");
+  } catch (e) {
+    toast("上傳失敗：" + friendlyAuthErr(e), "worried");
+  }
+}
+
+function friendlyAuthErr(e) {
+  const c = (e && e.code) || "";
+  if (c === "auth/invalid-credential" || c === "auth/wrong-password" || c === "auth/user-not-found") return "Email 或密碼不對，如果是第一次用 Email 登入請按「建立密碼」。";
+  if (c === "auth/invalid-email") return "Email 格式看起來不對喔，請檢查一下。";
+  if (c === "auth/email-already-in-use") return "這個 Email 已經建立過密碼了，請直接按「登入」。";
+  if (c === "auth/weak-password") return "密碼太短了，至少要 6 個字元喔。";
+  if (c === "auth/popup-blocked" || c === "auth/operation-not-supported-in-this-environment") return "iPhone 主畫面模式擋住了 Google 彈窗！請改用下面的「Email＋密碼」登入，100% 穩定。";
+  if (c === "auth/popup-closed-by-user" || c === "auth/cancelled-popup-request") return "剛剛把登入視窗關掉了，再試一次或改用 Email 登入。";
+  if (c === "auth/network-request-failed") return "目前沒有網路連線，請確認網路後再試。";
+  if (c === "auth/unauthorized-domain") return "這個網址還沒加入 Firebase 授權網域。";
+  return (e && e.message) || "操作失敗，請再試一次。";
+}
+
+function openCloudSheet() {
+  if (!fbSdkReady) {
+    openSheet(`<h3>☁️ 雲端同步 <button class="iconbtn" id="x">✕</button></h3>
+      <div class="hint">目前無法連上 Firebase 雲端（可能是離線中）。你的資料都已經安全存在這支手機裡，連上網路重新開啟就會自動同步。</div>
+      <button class="btn" style="width:100%;margin-top:12px" id="cRetry">重新連線</button>`);
+    $("#x").onclick = closeSheet;
+    $("#cRetry").onclick = () => { closeSheet(); initFirebaseCloud(); };
+    return;
+  }
+  if (fbUser) {
+    const cnt = {
+      tasks: Object.keys(D.tasks).length,
+      classes: Object.keys(D.classes).length,
+      students: Object.keys(D.students).length,
+      sessions: Object.keys(D.sessions).length
+    };
+    const stText = cloudState === "cloud" ? "✅ 雲端即時同步中" : cloudState === "slow" ? "⏳ 連線較慢，先顯示本機快取" : "🔄 同步連線中…";
+    openSheet(`<h3>☁️ 雲端同步 <button class="iconbtn" id="x">✕</button></h3>
+      <div class="card" style="margin-top:0">
+        <div style="font-weight:700;margin-bottom:4px">${stText}</div>
+        <div class="hint">登入帳號：<b>${esc(fbUser.email || "Google 帳號")}</b></div>
+        <div class="hint">目前身分空間：<b>${esc(profileLabel(profileId))}</b>（與另一位完全分開）</div>
+        <div class="hint" style="margin-top:6px">目前空間資料：待辦 ${cnt.tasks} 筆・班級 ${cnt.classes} 個・學生 ${cnt.students} 位・晤談 ${cnt.sessions} 筆</div>
+      </div>
+      <div class="field"><label>切換身分空間</label>
+        <div class="two">
+          <button class="btn ${profileId === "ashley" ? "" : "ghost"}" id="cProfA">Ashley</button>
+          <button class="btn ${profileId === "isis" ? "" : "ghost"}" id="cProfI">Isis</button>
+        </div>
+      </div>
+      <button class="btn ghost" style="width:100%;margin-top:6px" id="cPush">📤 把目前手機資料強制同步到雲端</button>
+      <button class="btn ghost" style="width:100%;margin-top:8px" id="cReload">🔄 重新同步雲端資料</button>
+      <button class="btn danger" style="width:100%;margin-top:10px" id="cOut">登出雲端帳號</button>`);
+    $("#x").onclick = closeSheet;
+    $("#cProfA").onclick = () => { switchProfile("ashley"); closeSheet(); };
+    $("#cProfI").onclick = () => { switchProfile("isis"); closeSheet(); };
+    $("#cPush").onclick = async () => { $("#cPush").disabled = true; await pushAllLocalToCloud(); $("#cPush").disabled = false; };
+    $("#cReload").onclick = () => { attachFirebaseProfile(); closeSheet(); toast("正在重新同步雲端…", "cozy"); };
+    $("#cOut").onclick = async () => {
+      if (!(await ask("登出後會暫停雲端同步（雲端資料都會留著，隨時可再登入）？", "登出"))) { openCloudSheet(); return; }
+      await fbAuth.signOut();
+      closeSheet();
+      toast("已登出雲端", "cozy");
+    };
+    return;
+  }
+
+  openSheet(`<h3>☁️ 開啟免費雲端同步 <button class="iconbtn" id="x">✕</button></h3>
+    <div class="hint" style="margin-bottom:12px">登入後，<b>Ashley</b> 和 <b>Isis</b> 的資料都會各自自動存到你的免費 Firebase 雲端，重新整理、清快取或換手機都不會不見！<br>手機裡原本的資料也會自動合併保留，不會被蓋掉。</div>
+    <button class="btn" style="width:100%" id="gLogin">🔵 用 Google 帳號一鍵登入</button>
+    <div class="auth-sep">或用 Email＋密碼（iPhone 主畫面最穩）</div>
+    <div class="field"><label>Email</label><input id="aEmail" type="email" autocomplete="email" placeholder="例如：milkway0521@gmail.com"></div>
+    <div class="field"><label>密碼（至少 6 碼）</label><input id="aPass" type="password" autocomplete="current-password" placeholder="輸入密碼"></div>
+    <div id="aErr" class="auth-err"></div>
+    <div class="two">
+      <button class="btn" id="eLogin">登入</button>
+      <button class="btn ghost" id="eReg">第一次用？建立密碼</button>
+    </div>
+    <button type="button" class="btn ghost small" style="width:100%;margin-top:10px" id="eReset">忘記密碼？寄重設信到信箱</button>`);
+  $("#x").onclick = closeSheet;
+  const setErr = msg => { const el = $("#aErr"); if (el) el.textContent = msg || ""; };
+  const setBusy = b => ["#gLogin","#eLogin","#eReg","#eReset"].forEach(s => { const el = $(s); if (el) el.disabled = b; });
+
+  $("#gLogin").onclick = async () => {
+    setErr(""); setBusy(true);
+    try {
+      const provider = new firebase.auth.GoogleAuthProvider();
+      await fbAuth.signInWithPopup(provider);
+      closeSheet();
+      toast("雲端同步已開啟 ☁️", "proud");
+    } catch (e) {
+      setErr(friendlyAuthErr(e));
+    } finally { setBusy(false); }
+  };
+  $("#eLogin").onclick = async () => {
+    const email = $("#aEmail").value.trim(), pass = $("#aPass").value;
+    if (!email || !pass) { setErr("請輸入 Email 和密碼。"); return; }
+    setErr(""); setBusy(true);
+    try {
+      await fbAuth.signInWithEmailAndPassword(email, pass);
+      closeSheet();
+      toast("登入成功，開始同步雲端 ☁️", "proud");
+    } catch (e) { setErr(friendlyAuthErr(e)); }
+    finally { setBusy(false); }
+  };
+  $("#eReg").onclick = async () => {
+    const email = $("#aEmail").value.trim(), pass = $("#aPass").value;
+    if (!email || pass.length < 6) { setErr("請輸入有效 Email，密碼至少要 6 個字元。"); return; }
+    setErr(""); setBusy(true);
+    try {
+      await fbAuth.createUserWithEmailAndPassword(email, pass);
+      closeSheet();
+      toast("帳號建立完成，開始同步雲端 ☁️", "proud");
+    } catch (e) { setErr(friendlyAuthErr(e)); }
+    finally { setBusy(false); }
+  };
+  $("#eReset").onclick = async () => {
+    const email = $("#aEmail").value.trim();
+    if (!email) { setErr("請先在上面輸入你的 Email，再按忘記密碼。"); return; }
+    setErr(""); setBusy(true);
+    try {
+      await fbAuth.sendPasswordResetEmail(email);
+      toast("重設密碼信已寄到你的信箱 ✉️", "proud");
+    } catch (e) { setErr(friendlyAuthErr(e)); }
+    finally { setBusy(false); }
+  };
 }
 
 function ensureSeeds() {
@@ -686,8 +1043,10 @@ function renderGreet() {
   else if (left === 0) { sub = "今天的事都做完了！咪咪好驕傲 🐾"; }
   else sub = `今天還有 <b>${left}</b> 件沒做${overdue.length ? `（其中 ${overdue.length} 件是之前的）` : ""}，咪咪陪你`;
   const pct = total ? Math.round(done / total * 100) : 0;
-  const status = (cloudState === "local" && window.claude) ? `<div class="banner">📱 資料目前只存在這個瀏覽器，記得到 ⚙️ 設定定期「複製備份」。</div>`
-    : cloudState === "slow" ? `<div class="banner">☁️ 雲端還在連線，先顯示手機裡的資料…</div>` : "";
+  const status = cloudState === "signed_out"
+    ? `<div class="banner">☁️ 尚未開啟雲端同步（目前只存手機）。<a href="#" data-act="cloud">點這裡登入</a>，<b>${esc(profileLabel(profileId))}</b> 的資料就會自動存雲端、重整也不會不見！</div>`
+    : cloudState === "slow" ? `<div class="banner">☁️ 雲端還在連線，先顯示手機裡的資料…</div>`
+    : cloudState === "local" ? `<div class="banner">📱 目前離線中，資料已先存這支手機；連上網路後可點右上角 ☁️ 同步。</div>` : "";
   const tip = !S().tipDone ? `<div class="banner">⏰ 網頁沒辦法主動跳通知。建議在 iPhone「提醒事項」設每天 ${S().times.join("、")} 重複提醒「看語音待辦」。<a href="#" data-act="tipdone">知道了</a>・<a href="#" data-act="settings">怎麼設</a></div>` : "";
   $("#greet").innerHTML = `<div class="card greet"><button type="button" data-act="nextmimi" style="padding:0"><img src="${img(image)}" alt="咪咪"><small style="display:block">點我換一張</small></button><div style="flex:1">
     <div class="big">${esc(S().name)}，${hello}！</div><div class="sub">${sub}</div>
@@ -1279,8 +1638,13 @@ function openStudent(sid) {
 function openSettings() {
   const s = S();
   const rules = Object.values(D.rules);
-  const cloudLine = cloudState === "cloud" ? "☁️ 已存到你的 Claude 帳號，換手機登入同一個帳號也看得到。"
-    : cloudState === "local" ? "📱 資料存在這支手機裡（不會上傳到任何地方，晤談紀錄也一樣）。刪掉主畫面圖示或清除 Safari 資料會不見，建議每週按「複製備份」貼到備忘錄存著。" : "☁️ 連線中…";
+  const cloudLine = cloudState === "cloud"
+    ? `☁️ 已連線 Firebase 雲端（帳號：<b>${esc(fbUser?.email || "")}</b>・空間：<b>${esc(profileLabel(profileId))}</b>），重新整理或換手機登入都會自動同步！`
+    : cloudState === "signed_out"
+    ? `📱 尚未登入雲端（目前只存在這支手機的 <b>${esc(profileLabel(profileId))}</b> 空間）。登入 Firebase 後就會自動同步到雲端！`
+    : cloudState === "local"
+    ? `📱 目前為離線本機模式（空間：<b>${esc(profileLabel(profileId))}</b>）。建議定期按「複製備份」貼到備忘錄存著。`
+    : "☁️ 雲端連線中…";
   openSheet(`<h3>設定 <button class="iconbtn" id="x">✕</button></h3>
     <div class="field"><label>怎麼稱呼你</label><input id="sName" value="${esc(s.name)}"></div>
     <div class="field"><label>咪咪圖片風格</label><div class="styles">
@@ -1300,8 +1664,9 @@ function openSettings() {
     <div class="card periods">${s.periods.map((p, i) => `<span>第 ${i + 1} 節</span><input type="time" data-ps="${i}" value="${toHHMM(p[0])}"><input type="time" data-pe="${i}" value="${toHHMM(p[1])}">`).join("")}</div>
     <h2 class="sec">🔁 重複事項 <span class="n">${rules.length}</span></h2>
     <div class="card">${rules.length ? rules.map(r => `<div class="item"><div class="body"><div class="t">${esc(r.title)}</div><span class="chip rep">${esc(ruleText(r.raw))}</span>${r.time != null ? `<span class="chip time">${fmtTime(r.time)}</span>` : ""}</div><button class="okbtn" data-delrule="${r.id}">停止</button></div>`).join("") : `<span class="mini">說「每週二早上八點導師會議」就會建立</span>`}</div>
-    <h2 class="sec">💾 資料</h2>
+    <h2 class="sec">💾 資料（目前空間：${esc(profileLabel(profileId))}）</h2>
     <div class="card"><div class="hint">${cloudLine}</div>
+      <button class="btn" style="width:100%;margin-top:8px" id="bCloud">${fbUser ? "☁️ 管理雲端同步與身分" : "☁️ 開啟免費雲端同步（登入）"}</button>
       <div class="two" style="margin-top:8px"><button class="btn ghost" id="bCopy">📋 複製備份</button><button class="btn ghost" id="bImp">📥 匯入備份</button></div>
       <button class="btn ghost" style="width:100%;margin-top:8px" id="bClean">清掉 30 天前已完成的事</button></div>
     <button class="btn" style="width:100%;margin-top:14px" id="sSave">儲存設定</button>`);
@@ -1317,13 +1682,14 @@ function openSettings() {
   $("#sSave").onclick = () => {
     const periods = s.periods.map((p, i) => [toMin($(`[data-ps="${i}"]`).value) ?? p[0], toMin($(`[data-pe="${i}"]`).value) ?? p[1]]);
     const times = s.times.map((t, i) => $(`[data-time="${i}"]`).value || t);
-    setS({ name: $("#sName").value.trim() || "Ashley", style, periods, times });
+    setS({ name: $("#sName").value.trim() || curProfile().label, style, periods, times });
     closeSheet(); toast("設定好了", "proud");
   };
-  $("#bCopy").onclick = () => copyText(JSON.stringify({ app: "voicetodo", v: 1, at: new Date().toISOString(), data: D }), "備份已複製，貼到備忘錄或 LINE 給自己存著");
+  $("#bCloud").onclick = openCloudSheet;
+  $("#bCopy").onclick = () => copyText(JSON.stringify({ app: "voicetodo", v: 1, profile: profileId, at: new Date().toISOString(), data: D }), `${profileLabel(profileId)} 的備份已複製，貼到備忘錄或 LINE 給自己存著`);
   $("#bImp").onclick = () => {
-    openSheet(`<h3>匯入備份</h3><div class="field"><textarea id="impT" rows="6" placeholder="把之前複製的備份貼在這裡"></textarea></div>
-      <div class="hint">匯入會「合併」：相同的項目以備份為準，其他保留。</div>
+    openSheet(`<h3>匯入備份（${esc(profileLabel(profileId))}）</h3><div class="field"><textarea id="impT" rows="6" placeholder="把之前複製的備份貼在這裡"></textarea></div>
+      <div class="hint">會匯入到「<b>${esc(profileLabel(profileId))}</b>」的空間（不會影響另一位）。匯入採「合併」方式：相同項目以備份為準，其他保留；若已登入雲端也會自動同步上去。</div>
       <div class="two" style="margin-top:10px"><button class="btn ghost" id="impNo">取消</button><button class="btn" id="impOk">匯入</button></div>`);
     $("#impNo").onclick = openSettings;
     $("#impOk").onclick = () => {
@@ -1487,6 +1853,11 @@ $("#addStu").onclick = addStudents;
 $("#impStu").onclick = openImport;
 $("#stuInput").addEventListener("keydown", e => { if (e.key === "Enter") addStudents(); });
 $("#gear").onclick = openSettings;
+$("#cloudBtn").onclick = openCloudSheet;
+$("#profSwitch").onclick = e => {
+  const b = e.target.closest("[data-prof]");
+  if (b) switchProfile(b.dataset.prof);
+};
 $("#tabs").onclick = e => { const b = e.target.closest("button"); if (b) setTab(b.dataset.tab); };
 document.addEventListener("click", e => {
   const el = e.target.closest("[data-toggle],[data-edit],[data-entry],[data-entrydone],[data-stu],[data-selclass],[data-classlog],[data-classedit],[data-student],[data-act],[data-missing],[data-session],[data-handin],[data-quickin]");
@@ -1536,6 +1907,7 @@ document.addEventListener("click", e => {
     }
     else if (a === "overview") setTab("overview");
     else if (a === "settings") openSettings();
+    else if (a === "cloud") openCloudSheet();
     else if (a === "tipdone") setS({ tipDone: true });
     else if (a === "addclass") openClassEdit(null);
     else if (a === "copyweek") copyText(reportText("week"), "本週回顧已複製");
@@ -1548,31 +1920,74 @@ document.addEventListener("click", e => {
   }
 });
 
-/* 語音（電腦版 Chrome／Claude App 才有；iPhone 用鍵盤麥克風） */
+/* 語音（優先用瀏覽器內建語音辨識；iPhone 也可直接用鍵盤麥克風） */
 async function initDictation() {
   try {
-    if (!window.claude || !window.claude.use) return;
-    const d = await window.claude.use("dictation");
-    if (!d) return;
-    let target = null, liveBtn = null, baseText = "";
-    const wire = (btnId, inputId, onUpdate) => {
+    if (window.claude && window.claude.use) {
+      const d = await window.claude.use("dictation");
+      if (d) {
+        let target = null, liveBtn = null, baseText = "";
+        const wire = (btnId, inputId, onUpdate) => {
+          const btn = $("#" + btnId), input = $("#" + inputId);
+          btn.hidden = false;
+          btn.onclick = () => {
+            if (liveBtn) { d.stop().catch(() => {}); return; }
+            target = { input, onUpdate }; liveBtn = btn; baseText = input.value;
+            d.start().catch(err => { liveBtn = null; btn.classList.remove("live"); if (err && err.code === "not_granted") btn.hidden = true; });
+          };
+        };
+        wire("micTask", "taskInput", updateTaskPreview);
+        wire("micClass", "classInput", updateClassPreview);
+        $("#micHint").textContent = "按 🎙️ 直接說，說完再按一次";
+        d.onPartial(({ text }) => { if (!target) return; target.input.value = baseText + text; target.onUpdate(); });
+        d.onFinal(({ text }) => { if (!target) return; baseText = baseText + text + "，"; target.input.value = baseText; target.onUpdate(); });
+        d.onState(({ state }) => {
+          if (liveBtn) liveBtn.classList.toggle("live", state === "listening");
+          if (state === "idle") { liveBtn = null; target = null; }
+        });
+        return;
+      }
+    }
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) return;
+    let rec = null, liveBtn = null, baseText = "", target = null;
+    const stopRec = () => {
+      try { if (rec) rec.stop(); } catch (e) {}
+      if (liveBtn) liveBtn.classList.remove("live");
+      rec = null; liveBtn = null; target = null;
+    };
+    const wireWeb = (btnId, inputId, onUpdate) => {
       const btn = $("#" + btnId), input = $("#" + inputId);
       btn.hidden = false;
       btn.onclick = () => {
-        if (liveBtn) { d.stop().catch(() => {}); return; }
-        target = { input, onUpdate }; liveBtn = btn; baseText = input.value;
-        d.start().catch(err => { liveBtn = null; btn.classList.remove("live"); if (err && err.code === "not_granted") btn.hidden = true; });
+        if (liveBtn) { stopRec(); return; }
+        rec = new SR();
+        rec.lang = "zh-TW";
+        rec.continuous = true;
+        rec.interimResults = true;
+        target = { input, onUpdate };
+        liveBtn = btn;
+        baseText = input.value;
+        btn.classList.add("live");
+        rec.onresult = ev => {
+          if (!target) return;
+          let interim = "";
+          for (let i = ev.resultIndex; i < ev.results.length; i++) {
+            const tr = ev.results[i][0].transcript;
+            if (ev.results[i].isFinal) baseText += tr + "，";
+            else interim += tr;
+          }
+          target.input.value = baseText + interim;
+          target.onUpdate();
+        };
+        rec.onerror = () => stopRec();
+        rec.onend = () => stopRec();
+        try { rec.start(); } catch (e) { stopRec(); }
       };
     };
-    wire("micTask", "taskInput", updateTaskPreview);
-    wire("micClass", "classInput", updateClassPreview);
-    $("#micHint").textContent = "按 🎙️ 直接說，說完再按一次";
-    d.onPartial(({ text }) => { if (!target) return; target.input.value = baseText + text; target.onUpdate(); });
-    d.onFinal(({ text }) => { if (!target) return; baseText = baseText + text + "，"; target.input.value = baseText; target.onUpdate(); });
-    d.onState(({ state }) => {
-      if (liveBtn) liveBtn.classList.toggle("live", state === "listening");
-      if (state === "idle") { liveBtn = null; target = null; }
-    });
+    wireWeb("micTask", "taskInput", updateTaskPreview);
+    wireWeb("micClass", "classInput", updateClassPreview);
+    $("#micHint").textContent = "按 🎙️ 直接說，或點輸入框用鍵盤麥克風";
   } catch (e) {}
 }
 
@@ -1631,7 +2046,7 @@ setTab(["today","overview","classes","students","review"].includes(startTab) ? s
 window.addEventListener("hashchange", () => { const t = location.hash.slice(1); if (t !== tab && ["today","overview","classes","students","review"].includes(t)) setTab(t); });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { generateRecurring(); render(); } });
 setInterval(() => { if (!document.hidden && $("#overlay").classList.contains("on") === false) render(); }, 60000);
-initCloud();
+initFirebaseCloud();
 initDictation();
 wireArchive();
 new MutationObserver(wireArchiveSheet).observe($("#sheet"),{childList:true});
