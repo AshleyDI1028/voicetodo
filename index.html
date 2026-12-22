@@ -654,6 +654,160 @@ async function replaceProfileWithBackup(data) {
   return n;
 }
 
+async function fetchAshleyDocsWithTime() {
+  const uid = fbUser.uid;
+  const token = await fbUser.getIdToken();
+  const ref = fbDb.doc(`users/${uid}/profiles/ashley`);
+  const all = [];
+  for (const kind of KINDS) {
+    const timeMap = {};
+    let pageToken = "";
+    for (let guard = 0; guard < 20; guard++) {
+      const url = `https://firestore.googleapis.com/v1/projects/${FIREBASE_CONFIG.projectId}/databases/(default)/documents/users/${encodeURIComponent(uid)}/profiles/ashley/${kind}?pageSize=300` + (pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : "");
+      const resp = await fetch(url, { headers: { Authorization: "Bearer " + token } });
+      if (!resp.ok) throw new Error("讀取雲端時間失敗 (" + resp.status + ")");
+      const j = await resp.json();
+      for (const doc of (j.documents || [])) {
+        const id = decodeURIComponent(doc.name.split("/").pop());
+        timeMap[id] = doc.updateTime ? Date.parse(doc.updateTime) : 0;
+      }
+      if (!j.nextPageToken) break;
+      pageToken = j.nextPageToken;
+    }
+    const snap = await ref.collection(kind).get({ source: "server" });
+    snap.forEach(d => {
+      const data = fromFirestoreDoc(d.data());
+      all.push({ kind, docId: d.id, data, updateMs: timeMap[d.id] || 0 });
+    });
+  }
+  return all;
+}
+
+function fmtLocalDT(ms) {
+  if (!ms) return "未知";
+  const d = new Date(ms);
+  return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+async function openSplitByTimeSheet() {
+  if (!fbUser || !fbDb) { toast("請先登入雲端帳號", "worried"); return; }
+  openSheet(`<h3>✨ 依同步時間拆開資料 <button class="iconbtn" id="x">✕</button></h3>
+    <div class="hint">正在讀取雲端每筆資料的精確同步時間，請稍等 2 秒…</div>`);
+  $("#x").onclick = closeSheet;
+  let all;
+  try {
+    all = await fetchAshleyDocsWithTime();
+  } catch (e) {
+    openSheet(`<h3>✨ 依同步時間拆開資料 <button class="iconbtn" id="x">✕</button></h3>
+      <div class="auth-err">${esc(e.message || "讀取失敗")}</div>
+      <button class="btn ghost" style="width:100%" id="spBack">返回</button>`);
+    $("#x").onclick = closeSheet;
+    $("#spBack").onclick = openCloudSheet;
+    return;
+  }
+
+  // 統計同步時間群組（以分鐘聚合）
+  const buckets = {};
+  for (const it of all) {
+    const k = fmtLocalDT(it.updateMs);
+    buckets[k] = (buckets[k] || 0) + 1;
+  }
+  const bucketText = Object.entries(buckets)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6)
+    .map(([t, n]) => `${t}（${n} 筆）`)
+    .join("、");
+
+  let swapDir = false;
+  openSheet(`<h3>✨ 依同步時間拆回 Ashley／Isis <button class="iconbtn" id="x">✕</button></h3>
+    <div class="hint" style="margin-bottom:8px">偵測到 Ashley 空間的同步時間分布：<br><b>${esc(bucketText || "尚無資料")}</b></div>
+    <div class="field"><label>分界時間（預設 12/22 11:10，可微調）</label>
+      <input type="datetime-local" id="spCut" value="2026-12-22T11:10">
+    </div>
+    <button type="button" class="btn ghost small" style="width:100%;margin-bottom:10px" id="spSwap">🔁 角色對調（如果兩邊剛好相反請點這個）</button>
+    <div id="spPreview"></div>
+    <button class="btn" style="width:100%;margin-top:10px" id="spGo">✨ 確認一鍵拆回 Ashley 和 Isis</button>
+    <button class="btn ghost" style="width:100%;margin-top:8px" id="spBack">取消返回</button>`);
+  $("#x").onclick = closeSheet;
+  $("#spBack").onclick = openCloudSheet;
+
+  const splitLists = () => {
+    const v = $("#spCut").value;
+    const cutMs = v ? Date.parse(v) : Date.parse("2026-12-22T11:10:00+08:00");
+    const before = all.filter(it => it.updateMs < cutMs);
+    const after = all.filter(it => it.updateMs >= cutMs);
+    return swapDir ? { keepAshley: after, moveIsis: before } : { keepAshley: before, moveIsis: after };
+  };
+
+  const summarize = arr => {
+    const byK = { tasks: [], classes: [], entries: [], students: [], sessions: [], rules: [], meta: [] };
+    for (const it of arr) if (byK[it.kind]) byK[it.kind].push(it.data);
+    const clsNames = byK.classes.map(c => c.name).filter(Boolean).join("、") || "無";
+    const setObj = byK.meta.find(m => m && m.id === "settings");
+    const sampleTasks = byK.tasks.slice(0, 3).map(t => t.title).filter(Boolean).join("、");
+    return `共 <b>${arr.length}</b> 筆（待辦 ${byK.tasks.length}・班級 ${byK.classes.length}・紀錄 ${byK.entries.length}・學生 ${byK.students.length}・晤談 ${byK.sessions.length}）`
+      + (setObj && setObj.name ? `<br>稱呼設定：<b>${esc(setObj.name)}</b>` : "")
+      + `<br>班級：${esc(clsNames)}`
+      + (sampleTasks ? `<br>待辦範例：${esc(sampleTasks)}` : "");
+  };
+
+  const drawPreview = () => {
+    const { keepAshley, moveIsis } = splitLists();
+    $("#spPreview").innerHTML = `
+      <div class="card" style="margin:6px 0"><div style="font-weight:700;margin-bottom:4px">🧡 留在 Ashley 空間</div><div class="hint">${summarize(keepAshley)}</div></div>
+      <div class="card" style="margin:6px 0"><div style="font-weight:700;margin-bottom:4px">💜 搬到 Isis 空間</div><div class="hint">${summarize(moveIsis)}</div></div>`;
+    $("#spGo").disabled = moveIsis.length === 0;
+  };
+
+  $("#spCut").addEventListener("input", drawPreview);
+  $("#spSwap").onclick = () => { swapDir = !swapDir; drawPreview(); };
+  drawPreview();
+
+  $("#spGo").onclick = async () => {
+    const { keepAshley, moveIsis } = splitLists();
+    if (!moveIsis.length) { toast("沒有需要搬到 Isis 的資料", "cozy"); return; }
+    if (!(await ask(`確定把 ${moveIsis.length} 筆搬到 Isis、保留 ${keepAshley.length} 筆在 Ashley？（搬移前會先自動留存本機備份）`, "開始拆分"))) {
+      openSplitByTimeSheet(); return;
+    }
+    try {
+      // 安全備份一份到本機
+      const rawBackup = emptyData();
+      for (const it of all) rawBackup[it.kind][(it.data && it.data.id) || it.docId] = it.data;
+      try { localStorage.setItem("voicetodo_before_split_backup", JSON.stringify({ app: "voicetodo", v: 1, at: new Date().toISOString(), data: rawBackup })); } catch (e) {}
+
+      const uid = fbUser.uid;
+      const ashRef = fbDb.doc(`users/${uid}/profiles/ashley`);
+      const isisRef = fbDb.doc(`users/${uid}/profiles/isis`);
+
+      // 第 1 步：先把要搬去 Isis 的全部安全寫入 Isis 雲端
+      for (let i = 0; i < moveIsis.length; i += 400) {
+        const batch = fbDb.batch();
+        for (const it of moveIsis.slice(i, i + 400)) {
+          batch.set(isisRef.collection(it.kind).doc(it.docId), toFirestoreDoc(it.data));
+        }
+        await batch.commit();
+      }
+      // 第 2 步：確認 Isis 都寫入成功後，才從 Ashley 移除那批資料
+      for (let i = 0; i < moveIsis.length; i += 400) {
+        const batch = fbDb.batch();
+        for (const it of moveIsis.slice(i, i + 400)) {
+          batch.delete(ashRef.collection(it.kind).doc(it.docId));
+        }
+        await batch.commit();
+      }
+      try {
+        localStorage.setItem(syncMarkerKey(uid, "ashley"), "1");
+        localStorage.setItem(syncMarkerKey(uid, "isis"), "1");
+      } catch (e) {}
+      attachFirebaseProfile();
+      closeSheet();
+      toast(`✅ 拆分完成！已搬移 ${moveIsis.length} 筆到 Isis、保留 ${keepAshley.length} 筆在 Ashley`, "proud");
+    } catch (e) {
+      toast("拆分失敗：" + friendlyAuthErr(e), "worried");
+    }
+  };
+}
+
 async function pushAllLocalToCloud() {
   if (!fbUser || !fbDb) { toast("請先登入雲端帳號", "worried"); return; }
   const ref = fbDb.doc(`users/${fbUser.uid}/profiles/${profileId}`);
@@ -722,13 +876,15 @@ function openCloudSheet() {
           <button class="btn ${profileId === "isis" ? "" : "ghost"}" id="cProfI">Isis</button>
         </div>
       </div>
-      <button class="btn ghost" style="width:100%;margin-top:6px" id="cPush">📤 把目前手機資料強制同步到雲端</button>
+      <button class="btn" style="width:100%;margin-top:6px" id="cSplit">✨ 依同步時間拆回 Ashley／Isis</button>
+      <button class="btn ghost" style="width:100%;margin-top:8px" id="cPush">📤 把目前手機資料強制同步到雲端</button>
       <button class="btn ghost" style="width:100%;margin-top:8px" id="cReload">🔄 重新同步雲端資料</button>
       <button class="btn danger" style="width:100%;margin-top:8px" id="cClear">🧹 清空「${esc(profileLabel(profileId))}」的空間</button>
       <button class="btn danger" style="width:100%;margin-top:10px" id="cOut">登出雲端帳號</button>`);
     $("#x").onclick = closeSheet;
     $("#cProfA").onclick = () => { switchProfile("ashley"); closeSheet(); };
     $("#cProfI").onclick = () => { switchProfile("isis"); closeSheet(); };
+    $("#cSplit").onclick = openSplitByTimeSheet;
     $("#cPush").onclick = async () => { $("#cPush").disabled = true; await pushAllLocalToCloud(); $("#cPush").disabled = false; };
     $("#cReload").onclick = () => { attachFirebaseProfile(); closeSheet(); toast("正在重新同步雲端…", "cozy"); };
     $("#cClear").onclick = async () => {
