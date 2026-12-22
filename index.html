@@ -144,6 +144,9 @@ section.tab.on{display:block}
 .auth-sep::before,.auth-sep::after{content:"";position:absolute;top:50%;width:22%;height:1px;background:var(--line)}
 .auth-sep::before{left:0}.auth-sep::after{right:0}
 .auth-err{color:var(--red);font-size:13px;margin:8px 0;line-height:1.45}
+.calbtn{flex:none;width:32px;height:32px;border-radius:10px;background:var(--warm);display:grid;place-items:center;font-size:16px;margin-top:-2px}
+.calbtn:active{transform:scale(.94)}
+.sec-btn{font-size:12px;font-weight:700;padding:4px 9px;border-radius:999px;background:var(--accent-soft);color:var(--accent)}
 a{color:var(--accent)}
 </style>
 </head>
@@ -1058,6 +1061,7 @@ function taskRow(t, opts = {}) {
   return `<div class="item ${t.done ? "done" : ""} ${over ? "over" : ""}">
     <button class="check ${t.done ? "on" : ""}" data-toggle="${t.id}" aria-label="完成">${t.done ? "✓" : ""}</button>
     <div class="body" data-edit="${t.id}"><div class="t">${esc(t.title)}</div><div>${chips.join("")}</div></div>
+    ${!t.done ? `<button type="button" class="calbtn" data-caltask="${t.id}" aria-label="加到行事曆提醒" title="加到行事曆提醒">📅</button>` : ""}
   </div>`;
 }
 function emptyBox(image, text) { return `<div class="empty"><img src="${img(image)}" alt="">${esc(text)}</div>`; }
@@ -1124,7 +1128,8 @@ function renderToday() {
   const tomorrow = tasks().filter(t => !t.done && t.day === dkey(addDays(today0(), 1)));
   let h = "";
   if (overdue.length) h += `<h2 class="sec">⏰ 之前還沒做的 <span class="n">${overdue.length}</span></h2><div class="card">${overdue.map(t => taskRow(t, { showDay: true })).join("")}</div>`;
-  h += `<h2 class="sec">☀️ 今天 <span class="n">${open.length ? open.length + " 件" : ""}</span></h2>`;
+  const calTodayBtn = (open.length + overdue.length) ? `<button type="button" class="sec-btn" data-act="caltoday">📅 加到行事曆</button>` : "";
+  h += `<h2 class="sec"><span>☀️ 今天 <span class="n">${open.length ? open.length + " 件" : ""}</span></span>${calTodayBtn}</h2>`;
   h += `<div class="card">${open.length ? open.map(t => taskRow(t)).join("") : (todays.length ? emptyBox("proud", "今天的都完成了！") : emptyBox("empty", "今天還沒有待辦"))}</div>`;
   h += classDueHTML();
   if (done.length) h += `<h2 class="sec">✅ 今天完成 <span class="n">${done.length}</span></h2><div class="card">${done.map(t => taskRow(t)).join("")}</div>`;
@@ -1537,6 +1542,7 @@ function openTask(id) {
     </div>
     ${rule ? `<button class="btn danger" style="width:100%;margin-top:10px" id="eStop">停止這個重複事項</button>` : ""}`);
   $("#x").onclick = closeSheet;
+  attachArchive($("#sheet"),"📅 加到手機行事曆提醒",()=>exportTasksToICS([D.tasks[id]||t], (t.title||"待辦")+"_提醒.ics"));
   attachArchive($("#sheet"),"📄 匯出這筆待辦",()=>archiveOut("待辦紀錄",archiveTask(D.tasks[id]||t),()=>openTask(id)));
   const dl = bindSw("eDl");
   $("#eTags").onclick = e => { const b = e.target.closest("button"); if (b) b.classList.toggle("on"); };
@@ -1583,6 +1589,7 @@ function openEntry(id) {
     <button class="btn" style="width:100%" id="nSave">儲存</button>
     <div class="two" style="margin-top:10px"><button class="btn ghost" id="nDone">${e.done ? "改回未完成" : "標記完成"}</button><button class="btn danger" id="nDel">刪除</button></div>`);
   $("#x").onclick = closeSheet;
+  attachArchive($("#sheet"),"📅 加到手機行事曆提醒",()=>exportEntryToICS(D.entries[id]||e));
   attachArchive($("#sheet"),"📄 匯出這筆班級紀錄",()=>archiveOut("班級紀錄",archiveEntry(D.entries[id]||e),()=>openEntry(id)));
   $("#nSave").onclick = () => {
     const students = namesFrom($("#nStu").value);
@@ -1906,10 +1913,11 @@ $("#profSwitch").onclick = e => {
 };
 $("#tabs").onclick = e => { const b = e.target.closest("button"); if (b) setTab(b.dataset.tab); };
 document.addEventListener("click", e => {
-  const el = e.target.closest("[data-toggle],[data-edit],[data-entry],[data-entrydone],[data-stu],[data-selclass],[data-classlog],[data-classedit],[data-student],[data-act],[data-missing],[data-session],[data-handin],[data-quickin]");
+  const el = e.target.closest("[data-toggle],[data-edit],[data-caltask],[data-entry],[data-entrydone],[data-stu],[data-selclass],[data-classlog],[data-classedit],[data-student],[data-act],[data-missing],[data-session],[data-handin],[data-quickin]");
   if (!el) return;
   const d = el.dataset;
   if (d.toggle) toggleTask(d.toggle);
+  else if (d.caltask) { e.stopPropagation(); const t = D.tasks[d.caltask]; if (t) exportTasksToICS([t], (t.title || "待辦") + "_提醒.ics"); }
   else if (d.stu) {
     e.stopPropagation();
     const en = D.entries[d.stu]; if (!en) return;
@@ -1954,6 +1962,12 @@ document.addEventListener("click", e => {
     else if (a === "overview") setTab("overview");
     else if (a === "settings") openSettings();
     else if (a === "cloud") openCloudSheet();
+    else if (a === "caltoday") {
+      const tk = todayKey();
+      const list = tasks().filter(t => !t.done && t.day <= tk).sort((x, y) => x.day.localeCompare(y.day) || byTime(x, y));
+      if (!list.length) { toast("今天沒有未完成待辦", "cozy"); return; }
+      exportTasksToICS(list, `語音待辦_${todayKey()}.ics`);
+    }
     else if (a === "tipdone") setS({ tipDone: true });
     else if (a === "addclass") openClassEdit(null);
     else if (a === "copyweek") copyText(reportText("week"), "本週回顧已複製");
@@ -2035,6 +2049,109 @@ async function initDictation() {
     wireWeb("micClass", "classInput", updateClassPreview);
     $("#micHint").textContent = "按 🎙️ 直接說，或點輸入框用鍵盤麥克風";
   } catch (e) {}
+}
+
+/* ========== 一鍵加入手機行事曆（.ics 提醒） ========== */
+function icsEsc(s) {
+  return String(s ?? "").replace(/\\/g, "\\\\").replace(/\r?\n/g, "\\n").replace(/,/g, "\\,").replace(/;/g, "\\;");
+}
+function icsLocalStamp(d) {
+  return d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + "T" + pad(d.getHours()) + pad(d.getMinutes()) + "00";
+}
+function icsUtcStamp(d) {
+  return d.getUTCFullYear() + pad(d.getUTCMonth() + 1) + pad(d.getUTCDate()) + "T" + pad(d.getUTCHours()) + pad(d.getUTCMinutes()) + pad(d.getUTCSeconds()) + "Z";
+}
+function defaultMorningMin() {
+  const t = (S().times && S().times[0]) || "07:30";
+  return toMin(t) ?? 480;
+}
+function buildICS(events) {
+  const nowUtc = icsUtcStamp(new Date());
+  const lines = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//VoiceTodo//Calendar Reminder//ZH",
+    "CALSCALE:GREGORIAN",
+    "METHOD:PUBLISH"
+  ];
+  for (const ev of events) {
+    const dayStr = ev.day || todayKey();
+    const [y, m, d] = dayStr.split("-").map(Number);
+    const hasTime = ev.time != null;
+    const startMin = hasTime ? ev.time : defaultMorningMin();
+    const startD = new Date(y, m - 1, d, 0, startMin);
+    const endD = new Date(y, m - 1, d, 0, startMin + 30);
+    const alarms = hasTime ? ["-PT10M", "PT0S"] : ["PT0S"];
+    lines.push("BEGIN:VEVENT");
+    lines.push("UID:" + icsEsc((ev.id || uid()) + "@voicetodo.ashleydi1028"));
+    lines.push("DTSTAMP:" + nowUtc);
+    lines.push("DTSTART:" + icsLocalStamp(startD));
+    lines.push("DTEND:" + icsLocalStamp(endD));
+    lines.push("SUMMARY:" + icsEsc(ev.summary));
+    if (ev.description) lines.push("DESCRIPTION:" + icsEsc(ev.description));
+    for (const tr of alarms) {
+      lines.push("BEGIN:VALARM");
+      lines.push("ACTION:DISPLAY");
+      lines.push("DESCRIPTION:" + icsEsc(ev.summary));
+      lines.push("TRIGGER:" + tr);
+      lines.push("END:VALARM");
+    }
+    lines.push("END:VEVENT");
+  }
+  lines.push("END:VCALENDAR");
+  return lines.join("\r\n") + "\r\n";
+}
+function deliverICS(icsText, rawName, count) {
+  const safeName = String(rawName || "語音待辦提醒.ics").replace(/[\\/:*?"<>|]/g, "_");
+  const name = safeName.endsWith(".ics") ? safeName : safeName + ".ics";
+  const file = new File([icsText], name, { type: "text/calendar;charset=utf-8" });
+  const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const isStandalone = (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || window.navigator.standalone === true;
+  if (isIOS && isStandalone && navigator.canShare && navigator.canShare({ files: [file] })) {
+    navigator.share({ files: [file], title: "加入行事曆提醒" }).catch(e => {
+      if (e && e.name !== "AbortError") saveArchiveFile(file);
+    });
+    toast(`已產生 ${count} 筆行事曆提醒，在分享選單點「行事曆」即可加入 📅`, "proud");
+    return;
+  }
+  saveArchiveFile(file);
+  toast(`已產生 ${count} 筆行事曆提醒，點開啟就能加入手機行事曆 📅`, "proud");
+}
+function exportTasksToICS(list, filename) {
+  const events = list.map(t => {
+    const desc = [
+      t.student ? "學生：" + t.student : "",
+      t.tags && t.tags.length ? "分類：" + t.tags.join("、") : "",
+      t.deadline ? "⚠️ 截止事項" : "",
+      t.note ? "備註：" + t.note : "",
+      t.time == null ? `（未指定時間，預設於早上 ${toHHMM(defaultMorningMin())} 提醒）` : ""
+    ].filter(Boolean).join("\n");
+    return {
+      id: t.id,
+      day: t.day < todayKey() ? todayKey() : t.day,
+      time: t.time,
+      summary: "🐾 " + t.title,
+      description: desc
+    };
+  });
+  deliverICS(buildICS(events), filename, events.length);
+}
+function exportEntryToICS(e) {
+  const cls = D.classes[e.classId] ? D.classes[e.classId].name + " " : "";
+  const label = KIND[e.kind] ? KIND[e.kind].label : "班級事項";
+  const left = (e.students || []).filter(s => !(e.doneStudents || []).includes(s));
+  const desc = [
+    left.length ? "未完成同學：" + left.join("、") : "",
+    e.note ? "備註：" + e.note : ""
+  ].filter(Boolean).join("\n");
+  const ev = {
+    id: e.id,
+    day: e.day || todayKey(),
+    time: null,
+    summary: `🐾 ${cls}${label}：${e.title}`,
+    description: desc
+  };
+  deliverICS(buildICS([ev]), `${cls}${e.title}_提醒.ics`, 1);
 }
 
 /* ========== 本機紀錄匯出中心 ========== */
