@@ -328,13 +328,47 @@ function updateTopUI() {
   }
 }
 
+function safeDocId(id) {
+  return String(id || "").replace(/\//g, "_");
+}
+function toFirestoreDoc(obj) {
+  const clean = JSON.parse(JSON.stringify(obj));
+  const enc = (v, inArr) => {
+    if (Array.isArray(v)) {
+      const mapped = v.map(x => enc(x, true));
+      return inArr ? { __arr: mapped } : mapped;
+    }
+    if (v && typeof v === "object") {
+      const out = {};
+      for (const [k, val] of Object.entries(v)) out[k] = enc(val, false);
+      return out;
+    }
+    return v;
+  };
+  return enc(clean, false);
+}
+function fromFirestoreDoc(obj) {
+  const dec = v => {
+    if (Array.isArray(v)) return v.map(dec);
+    if (v && typeof v === "object") {
+      if (Array.isArray(v.__arr) && Object.keys(v).length === 1) return v.__arr.map(dec);
+      const out = {};
+      for (const [k, val] of Object.entries(v)) out[k] = dec(val);
+      return out;
+    }
+    return v;
+  };
+  return dec(obj);
+}
+
 function put(kind, obj) {
   D[kind][obj.id] = obj;
   saveLocal();
   if (base) {
     const ref = base;
-    const payload = JSON.parse(JSON.stringify(obj));
-    queue(kind, obj.id, () => ref.collection(kind).doc(obj.id).set(payload));
+    const docId = safeDocId(obj.id);
+    const payload = toFirestoreDoc(obj);
+    queue(kind, docId, () => ref.collection(kind).doc(docId).set(payload));
   } else if (fbUser && (cloudState === "checking" || cloudState === "slow")) {
     early.push([profileId, kind, obj.id]);
   }
@@ -345,7 +379,8 @@ function del(kind, id) {
   saveLocal();
   if (base) {
     const ref = base;
-    queue(kind, id, () => ref.collection(kind).doc(id).delete());
+    const docId = safeDocId(id);
+    queue(kind, docId, () => ref.collection(kind).doc(docId).delete());
   }
   scheduleRender();
 }
@@ -438,7 +473,10 @@ function attachFirebaseProfile() {
       const fromServer = !snap.metadata.fromCache;
       const firstServer = !seen[kind] && fromServer;
       const next = {};
-      for (const d of snap.docs) next[d.id] = d.data();
+      for (const d of snap.docs) {
+        const val = fromFirestoreDoc(d.data());
+        next[(val && val.id) || d.id] = val;
+      }
 
       if (firstServer) {
         seen[kind] = true;
@@ -450,8 +488,9 @@ function attachFirebaseProfile() {
           for (const o of localItems) {
             if (!o || !o.id) continue;
             next[o.id] = o;
-            const copy = JSON.parse(JSON.stringify(o));
-            queue(kind, o.id, () => ref.collection(kind).doc(o.id).set(copy));
+            const docId = safeDocId(o.id);
+            const copy = toFirestoreDoc(o);
+            queue(kind, docId, () => ref.collection(kind).doc(docId).set(copy));
           }
         } else if (cloudHasData && !alreadySyncedBefore && localItems.length) {
           // 新裝置初次登入但手機裡已有未同步資料：安全合併，絕不清空舊資料
@@ -461,8 +500,9 @@ function attachFirebaseProfile() {
             if (kind === "classes" && isDefaultSeedClass(o.id, o)) continue;
             if (kind === "meta" && o.id === "settings" && next.settings) continue;
             next[o.id] = o;
-            const copy = JSON.parse(JSON.stringify(o));
-            queue(kind, o.id, () => ref.collection(kind).doc(o.id).set(copy));
+            const docId = safeDocId(o.id);
+            const copy = toFirestoreDoc(o);
+            queue(kind, docId, () => ref.collection(kind).doc(docId).set(copy));
           }
         }
         left--;
@@ -551,17 +591,23 @@ function switchProfile(pid) {
 async function pushAllLocalToCloud() {
   if (!fbUser || !fbDb) { toast("請先登入雲端帳號", "worried"); return; }
   const ref = fbDb.doc(`users/${fbUser.uid}/profiles/${profileId}`);
-  let n = 0;
+  const items = [];
+  for (const kind of KINDS) {
+    for (const o of Object.values(D[kind] || {})) {
+      if (!o || !o.id) continue;
+      items.push([kind, safeDocId(o.id), toFirestoreDoc(o)]);
+    }
+  }
   try {
-    for (const kind of KINDS) {
-      for (const o of Object.values(D[kind] || {})) {
-        if (!o || !o.id) continue;
-        await ref.collection(kind).doc(o.id).set(JSON.parse(JSON.stringify(o)));
-        n++;
+    for (let i = 0; i < items.length; i += 400) {
+      const batch = fbDb.batch();
+      for (const [kind, docId, payload] of items.slice(i, i + 400)) {
+        batch.set(ref.collection(kind).doc(docId), payload);
       }
+      await batch.commit();
     }
     try { localStorage.setItem(syncMarkerKey(fbUser.uid, profileId), "1"); } catch (e) {}
-    toast(`已將 ${profileLabel(profileId)} 的 ${n} 筆資料備份上雲端 ☁️`, "proud");
+    toast(`已將 ${profileLabel(profileId)} 的 ${items.length} 筆資料備份上雲端 ☁️`, "proud");
   } catch (e) {
     toast("上傳失敗：" + friendlyAuthErr(e), "worried");
   }
