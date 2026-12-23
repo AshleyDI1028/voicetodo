@@ -174,6 +174,15 @@ section.tab.on{display:block}
 .adv-box{margin-top:10px;border:1px solid var(--line);border-radius:12px;padding:8px 10px;background:var(--card)}
 .adv-box summary{font-size:13px;color:var(--muted);cursor:pointer;font-weight:700}
 .ai-btn{height:44px;padding:0 11px;border-radius:22px;background:var(--accent-soft);color:var(--accent);font-size:13px;font-weight:700;flex:none;white-space:nowrap}
+.qchips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;align-items:center}
+.qchips button{font-size:12px;padding:4px 9px;border-radius:999px;background:var(--warm);color:var(--brown)}
+.qchips button.qedit{background:transparent;border:1px dashed var(--line);color:var(--muted)}
+.badge-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:8px}
+.badge{background:var(--warm);border-radius:12px;padding:8px 10px;display:flex;gap:8px;align-items:center}
+.badge.lock{opacity:.42;filter:grayscale(1)}
+.badge .bi{font-size:22px;flex:none}
+.badge .bt{font-size:13px;font-weight:700;line-height:1.2}
+.badge .bs{font-size:11px;color:var(--muted);margin-top:2px}
 a{color:var(--accent)}
 </style>
 </head>
@@ -202,6 +211,7 @@ a{color:var(--accent)}
       <div class="hint" style="flex:1" id="micHint">可語音、拍行事曆或按 ✨ AI 整理</div>
       <button class="btn" id="addTask">加入</button>
     </div>
+    <div class="qchips" id="quickChips"></div>
     <div class="preview" id="taskPreview"></div>
   </div>
   <div id="todayList"></div>
@@ -234,6 +244,7 @@ a{color:var(--accent)}
       <button class="btn" id="addStu">新增</button>
     </div>
     <button class="btn ghost" style="width:100%;margin-top:8px" id="impStu">📥 匯入整班名單（Excel／貼上）</button>
+    <button class="btn ghost" style="width:100%;margin-top:6px" id="expStuCsv">📊 匯出學生缺交／晤談 Excel 表（CSV）</button>
     <div class="hint" style="margin-top:6px">點學生可以記晤談紀錄、看缺交，也能一鍵產出晤談紀錄</div>
   </div>
   <div id="stuList"></div>
@@ -306,6 +317,7 @@ function S() {
     name: s.name || curProfile().label, style: s.style || "q",
     periods: (s.periods && s.periods.length) ? s.periods : DEFAULT_PERIODS,
     times: s.times || ["07:30","12:05","14:10","19:00"],
+    quickChips: (Array.isArray(s.quickChips) && s.quickChips.length) ? s.quickChips : ["印學習單","聯絡家長","改考卷","寫輔導紀錄","收作業"],
     tipDone: !!s.tipDone
   };
 }
@@ -1404,8 +1416,17 @@ function classDueHTML() {
   }).join("")}</div>`;
 }
 
+function renderQuickChips() {
+  const box = $("#quickChips");
+  if (!box) return;
+  const list = S().quickChips || [];
+  box.innerHTML = list.map(q => `<button type="button" data-qchip="${esc(q)}">＋${esc(q)}</button>`).join("")
+    + `<button type="button" class="qedit" data-act="editqchips">✏️ 自訂</button>`;
+}
+
 function renderToday() {
   renderGreet();
+  renderQuickChips();
   const tk = todayKey();
   const overdue = tasks().filter(t => !t.done && t.day < tk).sort((a, b) => a.day.localeCompare(b.day) || byTime(a, b));
   const todays = tasks().filter(t => t.day === tk);
@@ -1413,7 +1434,7 @@ function renderToday() {
   const done = todays.filter(t => t.done).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
   const tomorrow = tasks().filter(t => !t.done && t.day === dkey(addDays(today0(), 1)));
   let h = "";
-  if (overdue.length) h += `<h2 class="sec">⏰ 之前還沒做的 <span class="n">${overdue.length}</span></h2><div class="card">${overdue.map(t => taskRow(t, { showDay: true })).join("")}</div>`;
+  if (overdue.length) h += `<h2 class="sec"><span>⏰ 之前還沒做的 <span class="n">${overdue.length}</span></span><button type="button" class="sec-btn" data-act="deferoverdue">➡️ 全部順延</button></h2><div class="card">${overdue.map(t => taskRow(t, { showDay: true })).join("")}</div>`;
   const calTodayBtn = (open.length + overdue.length) ? `<button type="button" class="sec-btn" data-act="caltoday">📅 加到行事曆</button>` : "";
   h += `<h2 class="sec"><span>☀️ 今天 <span class="n">${open.length ? open.length + " 件" : ""}</span></span>${calTodayBtn}</h2>`;
   h += `<div class="card">${open.length ? open.map(t => taskRow(t)).join("") : (todays.length ? emptyBox("proud", "今天的都完成了！") : emptyBox("empty", "今天還沒有待辦"))}</div>`;
@@ -1835,15 +1856,49 @@ function reviewData() {
   for (const t of sem.filter(t => t.done)) for (const g of (t.tags && t.tags.length ? t.tags : ["未分類"])) tagCount[g] = (tagCount[g] || 0) + 1;
   return { ws, we, ss, week, sem, tagCount };
 }
+function calcStreak() {
+  const days = new Set();
+  for (const t of tasks()) {
+    if (t.done && t.doneAt) days.add(dkey(new Date(t.doneAt)));
+    else if (t.done && t.day) days.add(t.day);
+  }
+  let streak = 0;
+  let cur = today0();
+  if (!days.has(dkey(cur))) cur = addDays(cur, -1);
+  while (days.has(dkey(cur))) {
+    streak++;
+    cur = addDays(cur, -1);
+  }
+  return streak;
+}
+
 function renderReview() {
   const r = reviewData();
   const wDone = r.week.filter(t => t.done).length, sDone = r.sem.filter(t => t.done).length;
+  const allDone = tasks().filter(t => t.done).length;
+  const doneEntries = Object.values(D.entries).filter(e => e.done).length;
+  const allSess = sessions().length;
+  const streak = calcStreak();
   const tags = Object.entries(r.tagCount).sort((a, b) => b[1] - a[1]);
   const max = Math.max(1, ...tags.map(x => x[1]));
   const recent = tasks().filter(t => t.done && t.doneAt && Date.now() - t.doneAt < 7 * 864e5).sort((a, b) => b.doneAt - a.doneAt);
   const ents = Object.values(D.entries).filter(e => e.day >= r.ss);
-  let h = `<div class="card greet"><img src="${img(sDone > 20 ? "proud" : "thinking")}" alt=""><div><div class="big">回顧</div><div class="sub">這學期（${esc(dayLabel(r.ss, false))} 起）已完成 <b>${sDone}</b> 件事</div></div></div>`;
+  const badges = [
+    { icon: "🌱", name: "咪咪新夥伴", desc: "完成第 1 件待辦", ok: allDone >= 1 },
+    { icon: "🔥", name: "連續打卡達人", desc: "連續 3 天完成待辦", ok: streak >= 3 },
+    { icon: "🐾", name: "效率小超人", desc: "累積完成 20 件待辦", ok: allDone >= 20 },
+    { icon: "📚", name: "收作業大師", desc: "收齊 5 項班級紀錄", ok: doneEntries >= 5 },
+    { icon: "💛", name: "暖心輔導老師", desc: "紀錄學生晤談", ok: allSess >= 1 },
+    { icon: "👑", name: "準時下班傳說", desc: "累積完成 100 件待辦", ok: allDone >= 100 }
+  ];
+  const unlocked = badges.filter(b => b.ok).length;
+  const cheer = streak >= 7 ? "太強了！連續一週都有進度，咪咪獻上掌聲 🐾"
+    : streak >= 3 ? `連續 ${streak} 天都有完成事項，節奏超穩！`
+    : allDone >= 20 ? `已經解決 ${allDone} 件事了，老師真的辛苦了 💛`
+    : `這學期（${dayLabel(r.ss, false)} 起）已完成 ${sDone} 件事`;
+  let h = `<div class="card greet"><img src="${img(sDone > 20 || streak >= 3 ? "proud" : "thinking")}" alt=""><div><div class="big">回顧${streak ? `・🔥 連續 ${streak} 天` : ""}</div><div class="sub">${esc(cheer)}</div></div></div>`;
   h += `<div class="card"><div class="stat"><div><b>${wDone}</b><span>本週完成</span></div><div><b>${r.week.length - wDone}</b><span>本週未完成</span></div><div><b>${sDone}</b><span>本學期完成</span></div><div><b>${sessions().filter(x => x.day >= r.ss).length}</b><span>本學期晤談</span></div></div></div>`;
+  h += `<h2 class="sec">🏅 咪咪成就徽章 <span class="n">${unlocked} / ${badges.length}</span></h2><div class="card"><div class="badge-grid">${badges.map(b => `<div class="badge ${b.ok ? "" : "lock"}"><div class="bi">${b.icon}</div><div><div class="bt">${b.name}</div><div class="bs">${b.desc}</div></div></div>`).join("")}</div></div>`;
   h += `<h2 class="sec">本學期完成的分類</h2><div class="card">${tags.length ? tags.map(([g, n]) => `<div class="bar"><span class="lab">${esc(g)}</span><span class="track"><i style="width:${n / max * 100}%"></i></span><b>${n}</b></div>`).join("") : `<span class="mini">還沒有完成的事項</span>`}</div>`;
   if (classes().length) h += `<h2 class="sec">班級紀錄（本學期）</h2><div class="card">${classes().map(c => { const e = ents.filter(x => x.classId === c.id); return `<div class="bar"><span class="lab" style="width:auto;flex:1">${esc(c.name)}</span><span class="mini">進度 ${e.filter(x => x.kind === "progress").length}・考試 ${e.filter(x => x.kind === "exam").length}・補考 ${e.filter(x => x.kind === "makeup").length}・訂正 ${e.filter(x => x.kind === "correction").length}</span></div>`; }).join("")}</div>`;
   h += `<div class="two" style="margin-top:10px"><button class="btn ghost" data-act="copyweek">📋 複製本週回顧</button><button class="btn ghost" data-act="copysem">📋 複製學期報告</button></div>`;
@@ -1961,6 +2016,7 @@ function openEntry(id) {
     <button class="btn" style="width:100%" id="nSave">儲存</button>
     <div class="two" style="margin-top:10px"><button class="btn ghost" id="nDone">${e.done ? "改回未完成" : "標記完成"}</button><button class="btn danger" id="nDel">刪除</button></div>`);
   $("#x").onclick = closeSheet;
+  attachArchive($("#sheet"),"💬 寫班群提醒 LINE 公告",()=>openLineDraftSheet("entry", D.entries[id]||e, ()=>openEntry(id)));
   attachArchive($("#sheet"),"📅 加到手機行事曆提醒",()=>exportEntryToICS(D.entries[id]||e));
   attachArchive($("#sheet"),"📄 匯出這筆班級紀錄",()=>archiveOut("班級紀錄",archiveEntry(D.entries[id]||e),()=>openEntry(id)));
   $("#nSave").onclick = () => {
@@ -2022,6 +2078,7 @@ function openStudent(sid) {
     <div class="field" style="margin-top:12px"><label>備註（自動儲存，例如家長聯絡方式）</label><textarea id="sNote" rows="3">${esc(s.note || "")}</textarea></div>
     <div class="two" style="margin-top:12px"><button class="btn ghost" id="sRen">✏️ 編輯資料</button><button class="btn danger" id="sDel">刪除學生</button></div>`);
   $("#x").onclick = closeSheet;
+  attachArchive($("#sheet"),"💬 寫家長關心 LINE 訊息",()=>openLineDraftSheet("student", D.students[sid]||s, ()=>openStudent(sid)));
   attachArchive($("#sheet"),"📄 匯出學生完整歷史（含已交作業）",()=>archiveOut(s.name+" 完整紀錄",archiveStudent(D.students[sid]||s),()=>openStudent(sid)));
   $("#sAdd").onclick = () => openSession(sid);
   $("#sMiss").onclick = () => openMissingAdd(sid, () => openStudent(sid));
@@ -2093,6 +2150,8 @@ function openSettings() {
     <div class="card"><div class="hint">${cloudLine}</div>
       <button class="btn" style="width:100%;margin-top:8px" id="bCloud">${fbUser ? "☁️ 管理雲端同步與身分" : "☁️ 開啟免費雲端同步（登入）"}</button>
       <div class="two" style="margin-top:8px"><button class="btn ghost" id="bCopy">📋 複製備份</button><button class="btn ghost" id="bImp">📥 匯入備份</button></div>
+      <div class="two" style="margin-top:8px"><button class="btn ghost" id="bDl">💾 下載備份檔</button><button class="btn ghost" id="bUp">📂 選檔還原</button></div>
+      <input type="file" id="bUpIn" accept=".json,application/json" style="display:none">
       <button class="btn ghost" style="width:100%;margin-top:8px" id="bClean">清掉 30 天前已完成的事</button></div>
     <button class="btn" style="width:100%;margin-top:14px" id="sSave">儲存設定</button>`);
   $("#x").onclick = closeSheet;
@@ -2112,35 +2171,25 @@ function openSettings() {
   };
   $("#bCloud").onclick = openCloudSheet;
   $("#bCopy").onclick = () => copyText(JSON.stringify({ app: "voicetodo", v: 1, profile: profileId, at: new Date().toISOString(), data: D }), `${profileLabel(profileId)} 的備份已複製，貼到備忘錄或 LINE 給自己存著`);
-  $("#bImp").onclick = () => {
-    const other = profileId === "ashley" ? "Isis" : "Ashley";
-    openSheet(`<h3>匯入備份（${esc(profileLabel(profileId))}）<button class="iconbtn" id="impX">✕</button></h3><div class="field"><textarea id="impT" rows="6" placeholder="把之前複製的備份貼在這裡"></textarea></div>
-      <div class="hint">目前目標空間：「<b>${esc(profileLabel(profileId))}</b>」（完全不會影響 ${other}）。<br>• <b>🧹 清空並乾淨還原</b>：先把「${esc(profileLabel(profileId))}」原本混到的資料清乾淨，再還原這份備份。<br>• <b>📥 合併匯入</b>：保留現有資料再合併備份。</div>
-      <button class="btn" style="width:100%;margin-top:10px" id="impReplace">🧹 清空「${esc(profileLabel(profileId))}」並乾淨還原</button>
-      <div class="two" style="margin-top:8px"><button class="btn ghost" id="impNo">取消</button><button class="btn ghost" id="impOk">📥 合併匯入</button></div>`);
-    $("#impX").onclick = closeSheet;
-    $("#impNo").onclick = openSettings;
-    $("#impReplace").onclick = async () => {
-      try {
-        const j = JSON.parse($("#impT").value); const data = j.data || j;
-        if (!data || typeof data !== "object") throw new Error("bad");
-        $("#impReplace").disabled = true; $("#impOk").disabled = true;
-        const n = await replaceProfileWithBackup(data);
-        closeSheet(); toast(`已乾淨還原 ${profileLabel(profileId)} 的 ${n} 筆資料 ☁️`, "proud");
-      } catch (e) {
-        if ($("#impReplace")) $("#impReplace").disabled = false;
-        if ($("#impOk")) $("#impOk").disabled = false;
-        toast("格式不對或還原失敗，請確認貼上完整的備份文字", "worried");
-      }
-    };
-    $("#impOk").onclick = () => {
-      try {
-        const j = JSON.parse($("#impT").value); const data = j.data || j; let n = 0;
-        for (const k of KINDS) for (const o of Object.values(data[k] || {})) if (o && o.id) { put(k, o); n++; }
-        closeSheet(); toast(`合併匯入了 ${n} 筆`, "proud");
-      } catch (e) { toast("格式不對，請貼完整的備份", "worried"); }
-    };
+  $("#bDl").onclick = () => {
+    const json = JSON.stringify({ app: "voicetodo", v: 1, profile: profileId, at: new Date().toISOString(), data: D }, null, 2);
+    const fname = `語音待辦_${profileLabel(profileId)}_${todayKey()}.json`;
+    const file = new File([json], fname, { type: "application/json;charset=utf-8" });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      navigator.share({ files: [file], title: fname }).catch(e => { if (e && e.name !== "AbortError") saveArchiveFile(file); });
+    } else saveArchiveFile(file);
+    toast(`已下載 ${profileLabel(profileId)} 的備份檔 💾`, "proud");
   };
+  $("#bUp").onclick = () => $("#bUpIn").click();
+  $("#bUpIn").onchange = async e => {
+    const f = e.target.files[0]; e.target.value = "";
+    if (!f) return;
+    try {
+      const txt = await f.text();
+      openBackupImportSheet(txt);
+    } catch (err) { toast("無法讀取這個檔案", "worried"); }
+  };
+  $("#bImp").onclick = () => openBackupImportSheet("");
   $("#bClean").onclick = async () => {
     const old = tasks().filter(t => t.done && t.doneAt && Date.now() - t.doneAt > 30 * 864e5);
     if (!old.length) { toast("沒有需要清的", "cozy"); return; }
@@ -2295,6 +2344,7 @@ $("#photoClass").onclick = () => openPhotoScanSheet("class");
 $("#addClass").onclick = addClassEntries;
 $("#addStu").onclick = addStudents;
 $("#impStu").onclick = openImport;
+$("#expStuCsv").onclick = exportStudentsCSV;
 $("#stuInput").addEventListener("keydown", e => { if (e.key === "Enter") addStudents(); });
 $("#gear").onclick = openSettings;
 $("#cloudBtn").onclick = openCloudSheet;
@@ -2304,10 +2354,18 @@ $("#profSwitch").onclick = e => {
 };
 $("#tabs").onclick = e => { const b = e.target.closest("button"); if (b) setTab(b.dataset.tab); };
 document.addEventListener("click", e => {
-  const el = e.target.closest("[data-toggle],[data-edit],[data-caltask],[data-calday],[data-entry],[data-entrydone],[data-stu],[data-selclass],[data-classlog],[data-classedit],[data-student],[data-act],[data-missing],[data-session],[data-handin],[data-quickin]");
+  const el = e.target.closest("[data-toggle],[data-edit],[data-caltask],[data-calday],[data-qchip],[data-entry],[data-entrydone],[data-stu],[data-selclass],[data-classlog],[data-classedit],[data-student],[data-act],[data-missing],[data-session],[data-handin],[data-quickin]");
   if (!el) return;
   const d = el.dataset;
   if (d.toggle) toggleTask(d.toggle);
+  else if (d.qchip) {
+    const inp = $("#taskInput");
+    if (inp) {
+      inp.value = inp.value.trim() ? inp.value.trim() + "，" + d.qchip : d.qchip;
+      updateTaskPreview();
+      inp.focus();
+    }
+  }
   else if (d.calday) {
     calSel = d.calday;
     const dt = parseKey(d.calday);
@@ -2371,6 +2429,8 @@ document.addEventListener("click", e => {
       exportTasksToICS(list, `語音待辦_${calSel}.ics`);
     }
     else if (a === "addonday") { openQuickAddOnDay(calSel); }
+    else if (a === "deferoverdue") { openDeferOverdueSheet(); }
+    else if (a === "editqchips") { openQuickChipsEditor(); }
     else if (a === "caltoday") {
       const tk = todayKey();
       const list = tasks().filter(t => !t.done && t.day <= tk).sort((x, y) => x.day.localeCompare(y.day) || byTime(x, y));
@@ -2915,6 +2975,203 @@ function renderClassScanReview(thumbUrl, summaryNote, entries) {
     setTab("classes");
     toast(`已加入 ${n} 筆班級紀錄 🏫`, "proud");
   };
+}
+
+/* ========== 備份匯入（文字／JSON檔共用） ========== */
+function openBackupImportSheet(prefill = "") {
+  const other = profileId === "ashley" ? "Isis" : "Ashley";
+  openSheet(`<h3>匯入備份（${esc(profileLabel(profileId))}）<button class="iconbtn" id="impX">✕</button></h3><div class="field"><textarea id="impT" rows="6" placeholder="把之前複製的備份貼在這裡，或用上一頁「選檔還原」載入 .json 備份檔">${esc(prefill)}</textarea></div>
+    <div class="hint">目前目標空間：「<b>${esc(profileLabel(profileId))}</b>」（完全不會影響 ${other}）。<br>• <b>🧹 清空並乾淨還原</b>：先把「${esc(profileLabel(profileId))}」原本混到的資料清乾淨，再還原這份備份。<br>• <b>📥 合併匯入</b>：保留現有資料再合併備份。</div>
+    <button class="btn" style="width:100%;margin-top:10px" id="impReplace">🧹 清空「${esc(profileLabel(profileId))}」並乾淨還原</button>
+    <div class="two" style="margin-top:8px"><button class="btn ghost" id="impNo">取消</button><button class="btn ghost" id="impOk">📥 合併匯入</button></div>`);
+  $("#impX").onclick = closeSheet;
+  $("#impNo").onclick = openSettings;
+  $("#impReplace").onclick = async () => {
+    try {
+      const j = JSON.parse($("#impT").value); const data = j.data || j;
+      if (!data || typeof data !== "object") throw new Error("bad");
+      $("#impReplace").disabled = true; $("#impOk").disabled = true;
+      const n = await replaceProfileWithBackup(data);
+      closeSheet(); toast(`已乾淨還原 ${profileLabel(profileId)} 的 ${n} 筆資料 ☁️`, "proud");
+    } catch (e) {
+      if ($("#impReplace")) $("#impReplace").disabled = false;
+      if ($("#impOk")) $("#impOk").disabled = false;
+      toast("格式不對或還原失敗，請確認貼上完整的備份內容", "worried");
+    }
+  };
+  $("#impOk").onclick = () => {
+    try {
+      const j = JSON.parse($("#impT").value); const data = j.data || j; let n = 0;
+      for (const k of KINDS) for (const o of Object.values(data[k] || {})) if (o && o.id) { put(k, o); n++; }
+      closeSheet(); toast(`合併匯入了 ${n} 筆`, "proud");
+    } catch (e) { toast("格式不對，請貼完整的備份", "worried"); }
+  };
+}
+
+/* ========== 匯出學生缺交／晤談 Excel 表（UTF-8 BOM CSV） ========== */
+function exportStudentsCSV() {
+  const studs = Object.values(D.students).sort((a, b) => (a.cls || "").localeCompare(b.cls || "", "zh-Hant") || (+a.seat || 999) - (+b.seat || 999) || a.name.localeCompare(b.name, "zh-Hant"));
+  if (!studs.length) { toast("目前還沒有學生資料喔", "cozy"); return; }
+  const csvEsc = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const rows = [["班級","座號","姓名","未交／待補考件數","已補交件數","晤談次數","最近晤談日期","未交項目明細","備註"].map(csvEsc).join(",")];
+  for (const s of studs) {
+    const allRel = Object.values(D.entries).filter(e => (e.students || []).includes(s.name));
+    const miss = allRel.filter(e => !e.done && !(e.doneStudents || []).includes(s.name));
+    const doneN = allRel.length - miss.length;
+    const ss = sessions().filter(x => x.studentId === s.id).sort((a, b) => (b.day || "").localeCompare(a.day || ""));
+    const detail = miss.map(e => `${e.day ? shortDate(e.day) + " " : ""}${e.title}`).join("；");
+    rows.push([s.cls || "未分班", s.seat || "", s.name, miss.length, doneN, ss.length, ss[0]?.day || "", detail, s.note || ""].map(csvEsc).join(","));
+  }
+  const fname = `學生缺交與晤談統計_${profileLabel(profileId)}_${todayKey()}.csv`;
+  const file = new File(["\uFEFF" + rows.join("\r\n")], fname, { type: "text/csv;charset=utf-8" });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    navigator.share({ files: [file], title: fname }).catch(e => { if (e && e.name !== "AbortError") saveArchiveFile(file); });
+  } else saveArchiveFile(file);
+  toast(`已匯出 ${studs.length} 位學生的 Excel 統計表 📊`, "proud");
+}
+
+/* ========== 逾期待辦一鍵順延 ========== */
+function openDeferOverdueSheet() {
+  const tk = todayKey();
+  const list = tasks().filter(t => !t.done && t.day < tk);
+  if (!list.length) { toast("沒有逾期的待辦喔 👍", "proud"); return; }
+  const tom = dkey(addDays(today0(), 1));
+  openSheet(`<h3>➡️ 全部順延逾期待辦 <button class="iconbtn" id="x">✕</button></h3>
+    <div class="hint" style="margin-bottom:12px">目前有 <b>${list.length}</b> 件之前的未完成待辦，要一次全部移到哪一天？（原本的時間和備註都會保留）</div>
+    <button type="button" class="btn" style="width:100%" id="dfToday">☀️ 全部移到今天（${esc(dayLabel(tk, false))}）</button>
+    <button type="button" class="btn ghost" style="width:100%;margin-top:8px" id="dfTom">🌙 全部移到明天（${esc(dayLabel(tom, false))}）</button>
+    <button type="button" class="btn ghost" style="width:100%;margin-top:8px" id="dfNo">先不要</button>`);
+  $("#x").onclick = closeSheet;
+  $("#dfNo").onclick = closeSheet;
+  const moveAll = targetDay => {
+    for (const t of list) put("tasks", Object.assign({}, t, { day: targetDay }));
+    closeSheet();
+    toast(`已將 ${list.length} 件待辦順延到 ${dayLabel(targetDay, false)} ✨`, "proud");
+  };
+  $("#dfToday").onclick = () => moveAll(tk);
+  $("#dfTom").onclick = () => moveAll(tom);
+}
+
+/* ========== 自訂常用待辦快捷鍵 ========== */
+function openQuickChipsEditor() {
+  const cur = (S().quickChips || []).join("、");
+  openSheet(`<h3>✏️ 自訂常用待辦快捷鍵 <button class="iconbtn" id="x">✕</button></h3>
+    <div class="hint" style="margin-bottom:8px">輸入你最常記的項目（用頓號「、」或換行分開），點一下就能 1 秒帶入待辦輸入框！</div>
+    <div class="field"><textarea id="qcIn" rows="4" placeholder="例如：印學習單、聯絡家長、改考卷、寫輔導紀錄">${esc(cur)}</textarea></div>
+    <button type="button" class="btn" style="width:100%" id="qcSave">儲存快捷鍵</button>`);
+  $("#x").onclick = closeSheet;
+  $("#qcSave").onclick = () => {
+    const arr = $("#qcIn").value.split(/[、,，\n]+/).map(s => s.trim()).filter(Boolean).slice(0, 12);
+    if (!arr.length) { toast("至少留 1 個快捷鍵喔", "worried"); return; }
+    setS({ quickChips: arr });
+    closeSheet();
+    renderQuickChips();
+    toast("快捷鍵更新好了 ⚡", "proud");
+  };
+}
+
+/* ========== 一鍵產出家長 LINE 訊息／班群提醒公告 ========== */
+function fallbackLineDraft(kind, obj, tone) {
+  const teacher = S().name || "老師";
+  if (kind === "entry") {
+    const cls = D.classes[obj.classId] ? D.classes[obj.classId].name : "本班";
+    const lbl = KIND[obj.kind] ? KIND[obj.kind].label : "事項";
+    const left = (obj.students || []).filter(s => !(obj.doneStudents || []).includes(s));
+    const when = obj.day ? dayLabel(obj.day, false) : "近期";
+    if (tone === "short") {
+      return `【${cls} ${lbl}提醒】\n📅 ${when}：${obj.title}${left.length ? `\n📌 尚未完成同學：${left.join("、")}` : ""}\n請同學記得準時完成喔，謝謝！`;
+    }
+    return `各位家長與同學好，我是${teacher}老師：\n提醒大家，${cls}將於 ${when} 進行「${obj.title}」（${lbl}）。${left.length ? `\n目前尚未完成的同學有：${left.join("、")}，請家長協助提醒孩子把握時間補齊喔！` : ""}${obj.note ? `\n備註：${obj.note}` : ""}\n有任何問題都歡迎隨時私訊跟我聯繫，感謝大家的配合 💛`;
+  } else {
+    const s = obj;
+    const miss = missingFor(s.name);
+    const ss = sessions().filter(x => x.studentId === s.id).sort((a, b) => (b.day || "").localeCompare(a.day || ""));
+    const latest = ss[0];
+    if (tone === "short") {
+      return `${s.name}家長您好，我是${teacher}老師。跟您簡短同步一下${s.name}近況：${miss.length ? `目前有 ${miss.length} 項作業待補交（${miss.map(e => e.title).join("、")}），` : ""}${latest && latest.points && latest.points.length ? `最近一次晤談重點：${latest.points[0]}。` : ""}再麻煩家長多給孩子鼓勵與提醒，謝謝您！`;
+    }
+    return `${s.name}的家長您好，我是${teacher}老師，打擾您了！\n想跟您溫暖同步一下${s.name}最近在學校的狀況：${latest ? `\n我們在 ${rocDate(latest.day)} 有聊了一下，${(latest.points || []).slice(0, 2).join("；") || "孩子整體表現很願意配合"}。` : ""}${miss.length ? `\n另外課業方面目前有 ${miss.length} 項（${miss.map(e => e.title).join("、")}）還需要補齊，若方便再請家長在家溫柔提醒一下孩子。` : "\n目前作業繳交狀況都很穩定，很棒！"}\n孩子需要協助的地方我們都會一起陪伴，有任何想法隨時歡迎跟老師聊聊 💛`;
+  }
+}
+
+function openLineDraftSheet(kind, obj, backFn) {
+  let tone = "warm";
+  const title = kind === "entry" ? "💬 班群提醒 LINE 公告" : `💬 ${obj.name} 家長關心 LINE 訊息`;
+  openSheet(`<h3>${esc(title)} <button class="iconbtn" id="x">✕</button></h3>
+    <div class="seg" id="lnTone">
+      <button type="button" data-tn="warm" class="on">🌸 溫柔關心</button>
+      <button type="button" data-tn="formal">📋 正式禮貌</button>
+      <button type="button" data-tn="short">⚡ 簡短提醒</button>
+    </div>
+    <div class="field"><textarea id="lnTxt" rows="8" placeholder="正在產生訊息…"></textarea></div>
+    <div class="hint" id="lnInfo" style="margin-bottom:10px"></div>
+    <button type="button" class="btn" style="width:100%" id="lnCopy">📋 複製訊息（直接貼到 LINE）</button>
+    <div class="two" style="margin-top:8px">
+      <button type="button" class="btn ghost" id="lnRegen">🔄 換個說法重寫</button>
+      <button type="button" class="btn ghost" id="lnBack">← 返回</button>
+    </div>`);
+  $("#x").onclick = closeSheet;
+  $("#lnBack").onclick = () => { if (backFn) backFn(); else closeSheet(); };
+  $("#lnCopy").onclick = () => copyText($("#lnTxt").value, "已複製，直接貼到 LINE 就行囉 💬");
+
+  const generate = async () => {
+    const txtEl = $("#lnTxt"), infoEl = $("#lnInfo");
+    if (!txtEl) return;
+    if (!getGeminiKey()) {
+      txtEl.value = fallbackLineDraft(kind, obj, tone);
+      infoEl.textContent = "已使用內建範本產出（可直接修改；設定免費 Gemini 金鑰後還能用 AI 潤飾得更自然）";
+      return;
+    }
+    txtEl.value = "🐱 咪咪正在幫你擬稿中，稍等 2～4 秒…";
+    infoEl.textContent = "使用免費 Gemini AI 撰寫中…";
+    $("#lnRegen").disabled = true;
+    try {
+      const toneDesc = tone === "warm" ? "溫柔親切、溫暖關心、帶一點鼓勵，適合台灣老師傳 LINE 給家長"
+        : tone === "formal" ? "正式禮貌、條理清楚、專業得體"
+        : "精簡扼要、3～5 行重點式、一眼就能看懂";
+      let context = "";
+      if (kind === "entry") {
+        const cls = D.classes[obj.classId] ? D.classes[obj.classId].name : "本班";
+        const lbl = KIND[obj.kind] ? KIND[obj.kind].label : "事項";
+        const left = (obj.students || []).filter(s => !(obj.doneStudents || []).includes(s));
+        context = `類型：班級群組公告\n班級：${cls}\n種類：${lbl}\n日期：${obj.day || "近期"}\n內容：${obj.title}\n尚未完成學生：${left.join("、") || "無"}\n備註：${obj.note || "無"}`;
+      } else {
+        const miss = missingFor(obj.name);
+        const ss = sessions().filter(x => x.studentId === obj.id).sort((a, b) => (b.day || "").localeCompare(a.day || "")).slice(0, 2);
+        const sessTxt = ss.map(x => `${x.day}（${(x.topics || []).join("、")}）：${(x.points || []).join("；")}${x.follow ? "；後續：" + x.follow : ""}`).join("\n");
+        context = `類型：私訊學生家長\n學生：${obj.name}（${obj.cls || ""}）\n缺交／補考：${miss.map(e => e.title).join("、") || "無"}\n最近晤談重點：\n${sessTxt || "無"}\n學生備註：${obj.note || "無"}`;
+      }
+      const prompt = [
+        "你是一位台灣資深又貼心的老師，請根據以下資訊寫一則可以直接複製貼到 LINE 的訊息。",
+        `語氣要求：${toneDesc}。`,
+        "規則：使用台灣繁體中文、自然不要有機器味、不要加上『以下是草稿』之類的開場白、適度分段好閱讀、不要洩漏不相關個資。",
+        "請只輸出純 JSON：{\"message\":\"完整的 LINE 訊息內容\"}",
+        "\n【背景資訊】：\n" + context
+      ].join("\n");
+      const { parsed, model } = await callGeminiJSON([{ text: prompt }], false);
+      if (parsed && parsed.message) {
+        txtEl.value = parsed.message.trim();
+        infoEl.textContent = `✨ 已由免費 AI（${model}）擬好，可直接編輯或一鍵複製貼到 LINE！`;
+      } else {
+        txtEl.value = fallbackLineDraft(kind, obj, tone);
+        infoEl.textContent = "已使用內建範本產出，可直接編輯修改。";
+      }
+    } catch (e) {
+      txtEl.value = fallbackLineDraft(kind, obj, tone);
+      infoEl.textContent = "AI 暫時忙線，已改用內建範本產出，可直接編輯複製！";
+    } finally {
+      if ($("#lnRegen")) $("#lnRegen").disabled = false;
+    }
+  };
+
+  $("#lnTone").onclick = e => {
+    const b = e.target.closest("[data-tn]"); if (!b) return;
+    tone = b.dataset.tn;
+    $("#lnTone").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+    generate();
+  };
+  $("#lnRegen").onclick = generate;
+  generate();
 }
 
 /* ========== 快速在指定日期新增待辦 ========== */
