@@ -2175,7 +2175,8 @@ function openSettings() {
     const json = JSON.stringify({ app: "voicetodo", v: 1, profile: profileId, at: new Date().toISOString(), data: D }, null, 2);
     const fname = `語音待辦_${profileLabel(profileId)}_${todayKey()}.json`;
     const file = new File([json], fname, { type: "application/json;charset=utf-8" });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    if (isIOS && navigator.canShare && navigator.canShare({ files: [file] })) {
       navigator.share({ files: [file], title: fname }).catch(e => { if (e && e.name !== "AbortError") saveArchiveFile(file); });
     } else saveArchiveFile(file);
     toast(`已下載 ${profileLabel(profileId)} 的備份檔 💾`, "proud");
@@ -3024,7 +3025,8 @@ function exportStudentsCSV() {
   }
   const fname = `學生缺交與晤談統計_${profileLabel(profileId)}_${todayKey()}.csv`;
   const file = new File(["\uFEFF" + rows.join("\r\n")], fname, { type: "text/csv;charset=utf-8" });
-  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+  const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  if (isIOS && navigator.canShare && navigator.canShare({ files: [file] })) {
     navigator.share({ files: [file], title: fname }).catch(e => { if (e && e.name !== "AbortError") saveArchiveFile(file); });
   } else saveArchiveFile(file);
   toast(`已匯出 ${studs.length} 位學生的 Excel 統計表 📊`, "proud");
@@ -3138,7 +3140,7 @@ function openLineDraftSheet(kind, obj, backFn) {
       } else {
         const miss = missingFor(obj.name);
         const ss = sessions().filter(x => x.studentId === obj.id).sort((a, b) => (b.day || "").localeCompare(a.day || "")).slice(0, 2);
-        const sessTxt = ss.map(x => `${x.day}（${(x.topics || []).join("、")}）：${(x.points || []).join("；")}${x.follow ? "；後續：" + x.follow : ""}`).join("\n");
+        const sessTxt = ss.map(x => `${x.day}（${(x.topics || []).join("、")}）：${(x.points || []).join("；")}${(x.actions || []).length ? "；策略：" + x.actions.join("；") : ""}${(x.follow || []).length ? "；後續：" + x.follow.join("；") : ""}`).join("\n");
         context = `類型：私訊學生家長\n學生：${obj.name}（${obj.cls || ""}）\n缺交／補考：${miss.map(e => e.title).join("、") || "無"}\n最近晤談重點：\n${sessTxt || "無"}\n學生備註：${obj.note || "無"}`;
       }
       const prompt = [
@@ -3256,13 +3258,14 @@ function openSearchSheet() {
     if (scope === "all" || scope === "sessions") {
       const ws = sessions().filter(x => {
         const st = D.students[x.studentId];
-        return match(x.summary) || match(x.note) || match(x.nextAction) || match(x.topic) || match(st && st.name) || match(st && st.cls);
+        return match(x.mode) || (x.topics || []).some(match) || (x.points || []).some(match) || (x.actions || []).some(match) || (x.follow || []).some(match) || match(st && st.name) || match(st && st.cls);
       }).sort((a, b) => (b.day || "").localeCompare(a.day || "")).slice(0, 30);
       if (ws.length) {
         total += ws.length;
         html += `<h2 class="sec">📝 晤談紀錄 <span class="n">${ws.length}</span></h2><div class="card">${ws.map(x => {
           const st = D.students[x.studentId];
-          return `<div class="item"><div class="body" data-student="${x.studentId}"><div class="t"><b>${esc(st ? st.name : "未知學生")}</b>・${esc(x.day || "")}</div><div class="mini">${esc((x.summary || x.topic || x.note || "").slice(0, 80))}</div></div></div>`;
+          const preview = [...(x.topics || []), ...(x.points || []), ...(x.actions || []), ...(x.follow || [])].join("；");
+          return `<div class="item"><div class="body" data-session="${x.id}" data-sid="${x.studentId}"><div class="t"><b>${esc(st ? st.name : "未知學生")}</b>・${esc(x.day || "")} <span class="mini">${esc(x.mode || "")}</span></div><div class="mini">${esc(preview.slice(0, 90))}</div></div></div>`;
         }).join("")}</div>`;
       }
     }
@@ -3270,6 +3273,7 @@ function openSearchSheet() {
   };
 
   $("#srIn").addEventListener("input", run);
+  $("#srRes").addEventListener("click", e => { if (e.target.closest("[data-toggle]")) setTimeout(run, 30); });
   $("#srScope").onclick = e => {
     const b = e.target.closest("[data-sc]"); if (!b) return;
     scope = b.dataset.sc;

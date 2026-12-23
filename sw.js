@@ -1,4 +1,4 @@
-const C="voicetodo-v13-teacher-suite";
+const C="voicetodo-v14-polish";
 const ROOT=new URL("./",self.registration.scope).href;
 const HOME=new URL("index.html",ROOT).href;
 const FILES=["index.html","manifest.json","icon-180.png","icon-192.png","icon-512.png"];
