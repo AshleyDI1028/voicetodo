@@ -147,6 +147,12 @@ section.tab.on{display:block}
 .calbtn{flex:none;width:32px;height:32px;border-radius:10px;background:var(--warm);display:grid;place-items:center;font-size:16px;margin-top:-2px}
 .calbtn:active{transform:scale(.94)}
 .sec-btn{font-size:12px;font-weight:700;padding:4px 9px;border-radius:999px;background:var(--accent-soft);color:var(--accent)}
+.scan-card{background:var(--card);border:1.5px solid var(--line);border-radius:14px;padding:10px;margin:8px 0}
+.scan-row{display:flex;gap:8px;align-items:center;margin-bottom:6px}
+.scan-row input[type="checkbox"]{width:20px;height:20px;flex:none;accent-color:var(--accent)}
+.scan-meta{display:flex;gap:6px;margin-top:6px}
+.scan-meta input{padding:6px 8px;font-size:13px}
+.scan-thumb{width:100%;max-height:190px;object-fit:contain;border-radius:12px;background:var(--warm);margin:8px 0}
 a{color:var(--accent)}
 </style>
 </head>
@@ -170,7 +176,8 @@ a{color:var(--accent)}
     <textarea id="taskInput" rows="2" placeholder="說說今天要做什麼…&#10;例：明天第三節前印學習單，然後週五前交輔導紀錄"></textarea>
     <div class="comp-row">
       <button class="mic" id="micTask" hidden aria-label="語音輸入">🎙️</button>
-      <div class="hint" style="flex:1" id="micHint">點輸入框 → 按鍵盤上的 🎙️ 就能用說的</div>
+      <button type="button" class="mic" id="photoTask" aria-label="拍手寫行事曆" title="拍手寫行事曆匯入">📷</button>
+      <div class="hint" style="flex:1" id="micHint">點輸入框說，或按 📷 拍手寫行事曆</div>
       <button class="btn" id="addTask">加入</button>
     </div>
     <div class="preview" id="taskPreview"></div>
@@ -563,6 +570,7 @@ async function initFirebaseCloud() {
     fbAuth.onAuthStateChanged(user => {
       fbUser = user || null;
       if (fbUser) {
+        loadSharedGeminiKey();
         attachFirebaseProfile();
       } else {
         goLocal("signed_out");
@@ -1394,6 +1402,7 @@ function renderOverview() {
   const overdue = tasks().filter(t => !t.done && t.day < tk).sort((a, b) => a.day.localeCompare(b.day));
   const upcomingDL = tasks().filter(t => !t.done && t.deadline && t.day >= tk && diffDays(t.day) <= 14).sort((a, b) => a.day.localeCompare(b.day));
   let h = `<div class="card greet"><img src="${img("week")}" alt=""><div><div class="big">接下來兩週</div><div class="sub">${upcomingDL.length ? `有 <b>${upcomingDL.length}</b> 個截止要注意` : "沒有迫在眉睫的截止，很好！"}</div></div></div>`;
+  h += `<button type="button" class="btn ghost" style="width:100%;margin:4px 0 8px" data-act="photoscan">📷 拍手寫行事曆／照片自動匯入待辦</button>`;
   if (overdue.length) h += `<div class="dayhead" style="color:var(--red)">⏰ 逾期未完成 <small>${overdue.length} 件</small></div><div class="card">${overdue.map(t => taskRow(t, { showDay: true })).join("")}</div>`;
   for (let i = 0; i < 14; i++) {
     const k = dkey(addDays(t0, i));
@@ -2169,6 +2178,7 @@ function openImport() {
 $("#taskInput").addEventListener("input", updateTaskPreview);
 $("#classInput").addEventListener("input", updateClassPreview);
 $("#addTask").onclick = addTasks;
+$("#photoTask").onclick = openPhotoScanSheet;
 $("#addClass").onclick = addClassEntries;
 $("#addStu").onclick = addStudents;
 $("#impStu").onclick = openImport;
@@ -2230,6 +2240,7 @@ document.addEventListener("click", e => {
     else if (a === "overview") setTab("overview");
     else if (a === "settings") openSettings();
     else if (a === "cloud") openCloudSheet();
+    else if (a === "photoscan") openPhotoScanSheet();
     else if (a === "caltoday") {
       const tk = todayKey();
       const list = tasks().filter(t => !t.done && t.day <= tk).sort((x, y) => x.day.localeCompare(y.day) || byTime(x, y));
@@ -2317,6 +2328,267 @@ async function initDictation() {
     wireWeb("micClass", "classInput", updateClassPreview);
     $("#micHint").textContent = "按 🎙️ 直接說，或點輸入框用鍵盤麥克風";
   } catch (e) {}
+}
+
+/* ========== 拍照辨識手寫行事曆（免費 Gemini Vision） ========== */
+const GEMINI_LS = "voicetodo_gemini_key_v1";
+let sharedGeminiKey = "";
+try { sharedGeminiKey = localStorage.getItem(GEMINI_LS) || ""; } catch (e) {}
+
+function getGeminiKey() {
+  if (sharedGeminiKey) return sharedGeminiKey.trim();
+  try { return (localStorage.getItem(GEMINI_LS) || "").trim(); } catch (e) { return ""; }
+}
+async function saveGeminiKey(k) {
+  const clean = String(k || "").trim();
+  sharedGeminiKey = clean;
+  try {
+    if (clean) localStorage.setItem(GEMINI_LS, clean);
+    else localStorage.removeItem(GEMINI_LS);
+  } catch (e) {}
+  if (fbUser && fbDb) {
+    try {
+      await fbDb.doc(`users/${fbUser.uid}/shared/config`).set({ geminiKey: clean, updatedAt: Date.now() }, { merge: true });
+    } catch (e) {}
+  }
+}
+async function loadSharedGeminiKey() {
+  if (!fbUser || !fbDb) return;
+  try {
+    const snap = await fbDb.doc(`users/${fbUser.uid}/shared/config`).get();
+    const remote = snap.exists && snap.data() && snap.data().geminiKey ? String(snap.data().geminiKey).trim() : "";
+    if (remote) {
+      sharedGeminiKey = remote;
+      try { localStorage.setItem(GEMINI_LS, remote); } catch (e) {}
+    } else if (sharedGeminiKey) {
+      await fbDb.doc(`users/${fbUser.uid}/shared/config`).set({ geminiKey: sharedGeminiKey, updatedAt: Date.now() }, { merge: true });
+    }
+  } catch (e) {}
+}
+
+function compressPhotoToBase64(file, maxSide = 1600) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("無法讀取照片"));
+    reader.onload = () => {
+      const im = new Image();
+      im.onerror = () => reject(new Error("不支援這張圖片格式"));
+      im.onload = () => {
+        let w = im.width, h = im.height;
+        if (w > maxSide || h > maxSide) {
+          if (w >= h) { h = Math.round(h * maxSide / w); w = maxSide; }
+          else { w = Math.round(w * maxSide / h); h = maxSide; }
+        }
+        const cv = document.createElement("canvas");
+        cv.width = w; cv.height = h;
+        const ctx = cv.getContext("2d");
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(im, 0, 0, w, h);
+        const dataUrl = cv.toDataURL("image/jpeg", 0.85);
+        resolve({ dataUrl, base64: dataUrl.split(",")[1], mimeType: "image/jpeg" });
+      };
+      im.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+async function analyzeCalendarPhoto(base64, mimeType, apiKey) {
+  const now = new Date();
+  const tk = todayKey();
+  const rocY = now.getFullYear() - 1911;
+  const periodGuide = S().periods.map((p, i) => `第${i + 1}節=${toHHMM(p[0])}~${toHHMM(p[1])}`).join("、");
+  const prompt = [
+    "你是一個台灣老師專用的手寫行事曆與待辦辨識助手。",
+    `今天是西元 ${tk}（民國 ${rocY} 年 ${now.getMonth() + 1} 月 ${now.getDate()} 日，星期${WD[now.getDay()]}）。`,
+    `學校節次參考：${periodGuide}。`,
+    "請仔細閱讀圖片中的手寫字、月曆表格、週曆、便利貼或公告截圖，精準對齊每一格的日期數字與手寫事項，萃取出所有行程與待辦。",
+    "重要規則：",
+    "1. 只萃取圖片中實際看得到的事項，不要憑空編造。",
+    "2. 若是月曆或週曆表格，請嚴格確認每一格的日期數字，把該格裡的所有手寫事項各自拆成獨立項目，並對應正確的 YYYY-MM-DD。",
+    "3. 若只寫月/日（例如 12/25）或只有日期數字（例如 25），請依圖片月份與今天日期合理推斷西元年份（民國年請自動加 1911）。",
+    "4. 若有明確時間（如 14:00、下午2點、第3節），轉成 24 小時制 HH:MM；沒有時間就填 null。",
+    "5. tags 可從 [\"教學\",\"會議\",\"行政\",\"家長\",\"個案\",\"個人\"] 挑選合適分類（可空陣列）。",
+    "6. 若某筆手寫字稍微模糊不確定，請照最可能意思填 title，並在 note 簡短註明「手寫較模糊請確認」。",
+    "請只輸出符合此格式的純 JSON：",
+    '{"notes":"簡短說明辨識結果","items":[{"title":"事項內容","day":"YYYY-MM-DD","time":"HH:MM或null","deadline":false,"tags":[],"student":"","note":""}]}'
+  ].join("\n");
+
+  const body = {
+    contents: [{
+      parts: [
+        { text: prompt },
+        { inline_data: { mime_type: mimeType, data: base64 } }
+      ]
+    }],
+    generationConfig: {
+      temperature: 0.1,
+      responseMimeType: "application/json"
+    }
+  };
+
+  const models = ["gemini-2.5-flash", "gemini-2.0-flash"];
+  let lastErr = "辨識失敗";
+  for (const model of models) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const resp = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    });
+    const j = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      const msg = (j && j.error && j.error.message) || ("HTTP " + resp.status);
+      if (resp.status === 404) { lastErr = msg; continue; }
+      if (resp.status === 400 && /API key/i.test(msg)) throw new Error("Gemini 金鑰不正確，請重新貼上正確的金鑰。");
+      if (resp.status === 403) throw new Error("金鑰沒有權限，請確認是從 Google AI Studio 建立的免費金鑰。");
+      if (resp.status === 429) throw new Error("免費辨識次數暫時達上限，等 1 分鐘後再拍一次就好！");
+      throw new Error(msg);
+    }
+    const text = j?.candidates?.[0]?.content?.parts?.map(p => p.text || "").join("") || "";
+    const cleaned = text.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
+    const parsed = JSON.parse(cleaned);
+    if (!parsed || !Array.isArray(parsed.items)) throw new Error("AI 回傳格式異常，請再拍一張清楚一點的照片試試。");
+    return parsed;
+  }
+  throw new Error(lastErr);
+}
+
+function openPhotoScanSheet() {
+  const key = getGeminiKey();
+  if (!key) {
+    openSheet(`<h3>📷 拍手寫行事曆（免費 AI）<button class="iconbtn" id="x">✕</button></h3>
+      <div class="card" style="margin-top:0">
+        <div style="font-weight:700;margin-bottom:6px">第一次使用只要貼一次免費金鑰（0 元免綁卡）</div>
+        <div class="hint">1. 打開 <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a> 登入 Google<br>
+        2. 點「Create API key」複製那串 <code>AIza...</code><br>
+        3. 貼在下面按儲存（只存在你自己的加密雲端，Ashley 和 Isis 兩支手機都能直接共用！）</div>
+      </div>
+      <div class="field"><label>免費 Gemini API Key</label><input id="gKeyIn" type="password" placeholder="貼上 AIza 開頭的金鑰"></div>
+      <div id="gKeyErr" class="auth-err"></div>
+      <button class="btn" style="width:100%" id="gKeySave">儲存金鑰並開始拍照</button>`);
+    $("#x").onclick = closeSheet;
+    $("#gKeySave").onclick = async () => {
+      const v = $("#gKeyIn").value.trim();
+      if (!v || v.length < 20) { $("#gKeyErr").textContent = "請貼上完整的 Gemini API Key（通常是 AIza 開頭）。"; return; }
+      await saveGeminiKey(v);
+      toast("金鑰存好了！可以拍照囉 📷", "proud");
+      openPhotoScanSheet();
+    };
+    return;
+  }
+
+  openSheet(`<h3>📷 拍手寫行事曆（${esc(profileLabel(profileId))}）<button class="iconbtn" id="x">✕</button></h3>
+    <div class="hint" style="margin-bottom:10px">拍下紙本手寫月曆、記事本、白板或選相簿截圖，AI 會自動辨識手寫字與日期，讓你檢查確認後一鍵加入「<b>${esc(profileLabel(profileId))}</b>」的待辦！</div>
+    <div class="two">
+      <button type="button" class="btn" id="pCam">📷 拍照掃描</button>
+      <button type="button" class="btn ghost" id="pAlb">🖼️ 從相簿選照片</button>
+    </div>
+    <input type="file" id="pCamIn" accept="image/*" capture="environment" style="display:none">
+    <input type="file" id="pAlbIn" accept="image/*" style="display:none">
+    <div id="pArea" style="margin-top:10px"></div>
+    <div style="text-align:right;margin-top:10px"><button type="button" class="mini" id="pChKey" style="text-decoration:underline">更換／清除 Gemini 金鑰</button></div>`);
+  $("#x").onclick = closeSheet;
+  $("#pCam").onclick = () => $("#pCamIn").click();
+  $("#pAlb").onclick = () => $("#pAlbIn").click();
+  $("#pChKey").onclick = async () => {
+    if (await ask("清除目前儲存的 Gemini 金鑰並重新輸入？", "重新設定")) {
+      await saveGeminiKey("");
+      openPhotoScanSheet();
+    } else openPhotoScanSheet();
+  };
+
+  const handleFile = async file => {
+    if (!file) return;
+    const area = $("#pArea");
+    area.innerHTML = `<div class="card" style="text-align:center"><div style="font-weight:700">🐱 咪咪正在努力閱讀你的手寫行事曆…</div><div class="hint" style="margin-top:4px">大約需要 3～8 秒，請稍等一下</div></div>`;
+    try {
+      const { dataUrl, base64, mimeType } = await compressPhotoToBase64(file);
+      area.innerHTML = `<img class="scan-thumb" src="${dataUrl}" alt="照片預覽"><div class="card" style="text-align:center"><div style="font-weight:700">🐱 正在辨識手寫日期與事項…</div><div class="hint" style="margin-top:4px">辨識完會先讓你檢查再加入</div></div>`;
+      const res = await analyzeCalendarPhoto(base64, mimeType, getGeminiKey());
+      const items = res.items || [];
+      if (!items.length) {
+        area.innerHTML = `<img class="scan-thumb" src="${dataUrl}" alt=""><div class="banner">這張照片裡沒有辨識到行事曆或待辦事項，可以換亮一點的角度再拍一張試試！</div>`;
+        return;
+      }
+      renderScanReview(dataUrl, res.notes || `辨識到 ${items.length} 筆事項`, items);
+    } catch (e) {
+      area.innerHTML = `<div class="auth-err">辨識失敗：${esc(e && e.message ? e.message : "請再試一次")}</div>`;
+    }
+  };
+  $("#pCamIn").onchange = e => { handleFile(e.target.files[0]); e.target.value = ""; };
+  $("#pAlbIn").onchange = e => { handleFile(e.target.files[0]); e.target.value = ""; };
+}
+
+function renderScanReview(thumbUrl, summaryNote, items) {
+  const area = $("#pArea");
+  if (!area) return;
+  const rows = items.map((it, idx) => {
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(it.day || "") ? it.day : todayKey();
+    const time = /^\d{2}:\d{2}$/.test(it.time || "") ? it.time : "";
+    return `<div class="scan-card" data-sidx="${idx}">
+      <div class="scan-row">
+        <input type="checkbox" class="sc-chk" checked>
+        <input type="text" class="sc-title" value="${esc(it.title || "")}" placeholder="待辦內容">
+      </div>
+      <div class="scan-meta">
+        <input type="date" class="sc-day" value="${esc(day)}">
+        <input type="time" class="sc-time" value="${esc(time)}">
+      </div>
+      ${it.note ? `<div class="mini" style="margin-top:4px">備註：${esc(it.note)}</div>` : ""}
+    </div>`;
+  }).join("");
+
+  area.innerHTML = `<img class="scan-thumb" src="${thumbUrl}" alt="照片預覽">
+    <div class="banner">✨ ${esc(summaryNote)}（點文字或日期可直接修改，勾選要加入的項目）</div>
+    <div id="scList">${rows}</div>
+    <button type="button" class="btn" style="width:100%;margin-top:10px" id="scAdd">✅ 加入勾選的待辦（存入 ${esc(profileLabel(profileId))}）</button>
+    <button type="button" class="btn ghost" style="width:100%;margin-top:8px" id="scAddCal">📅 加入待辦＋同步加到 iPhone 行事曆</button>`;
+
+  const collectSelected = () => {
+    const out = [];
+    document.querySelectorAll("#scList .scan-card").forEach(card => {
+      if (!card.querySelector(".sc-chk").checked) return;
+      const idx = +card.dataset.sidx;
+      const orig = items[idx] || {};
+      const title = card.querySelector(".sc-title").value.trim();
+      if (!title) return;
+      const day = card.querySelector(".sc-day").value || todayKey();
+      const timeVal = card.querySelector(".sc-time").value;
+      const tags = Array.isArray(orig.tags) ? orig.tags.filter(g => PRESET_TAGS.includes(g)) : [];
+      out.push({
+        id: "t" + uid(),
+        title,
+        day,
+        time: timeVal ? toMin(timeVal) : null,
+        deadline: !!orig.deadline,
+        tags,
+        student: String(orig.student || "").trim(),
+        done: false,
+        doneAt: null,
+        createdAt: Date.now(),
+        ruleId: null,
+        note: String(orig.note || "").trim()
+      });
+    });
+    return out;
+  };
+
+  $("#scAdd").onclick = () => {
+    const list = collectSelected();
+    if (!list.length) { toast("請至少勾選 1 筆待辦", "worried"); return; }
+    for (const t of list) put("tasks", t);
+    closeSheet();
+    toast(`已加入 ${list.length} 筆手寫行程到 ${profileLabel(profileId)} 🐾`, "proud");
+  };
+  $("#scAddCal").onclick = () => {
+    const list = collectSelected();
+    if (!list.length) { toast("請至少勾選 1 筆待辦", "worried"); return; }
+    for (const t of list) put("tasks", t);
+    closeSheet();
+    exportTasksToICS(list, `手寫行事曆_${todayKey()}.ics`);
+  };
 }
 
 /* ========== 一鍵加入手機行事曆（.ics 提醒） ========== */
