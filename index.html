@@ -95,7 +95,7 @@ section.tab.on{display:block}
 .overlay.on{display:flex}
 .sheet{background:var(--cream);width:100%;max-width:560px;max-height:90vh;overflow:auto;border-radius:22px 22px 0 0;padding:16px 16px calc(20px + env(safe-area-inset-bottom));animation:up .22s ease}
 @keyframes up{from{transform:translateY(40px);opacity:.5}to{transform:none;opacity:1}}
-.sheet h3{margin:2px 0 12px;font-size:18px;display:flex;justify-content:space-between;align-items:center}
+.sheet h3{position:sticky;top:-16px;background:var(--cream);z-index:5;margin:-16px -16px 12px;padding:14px 16px 10px;border-bottom:1px solid var(--line);font-size:18px;display:flex;justify-content:space-between;align-items:center}
 .field{margin-bottom:12px}
 .field label{display:block;font-size:13px;color:var(--muted);margin-bottom:4px}
 .two{display:flex;gap:8px}
@@ -153,6 +153,27 @@ section.tab.on{display:block}
 .scan-meta{display:flex;gap:6px;margin-top:6px}
 .scan-meta input{padding:6px 8px;font-size:13px}
 .scan-thumb{width:100%;max-height:190px;object-fit:contain;border-radius:12px;background:var(--warm);margin:8px 0}
+.scan-dup{display:inline-block;font-size:12px;font-weight:700;color:var(--red);background:#FCE0DD;padding:2px 8px;border-radius:999px;margin-top:4px}
+@media (prefers-color-scheme: dark){ .scan-dup{background:#4A2522} }
+.seg{display:flex;gap:4px;background:var(--warm);padding:4px;border-radius:14px;margin:8px 0}
+.seg button{flex:1;padding:7px 8px;border-radius:10px;font-size:13px;font-weight:700;color:var(--muted)}
+.seg button.on{background:var(--card);color:var(--brown);box-shadow:0 1px 3px rgba(91,58,30,.12)}
+.cal-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;gap:6px}
+.cal-head b{font-size:16px}
+.cal-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center}
+.cal-wd{font-size:12px;color:var(--muted);padding:4px 0;font-weight:700}
+.cal-cell{min-height:46px;border-radius:12px;padding:4px 2px;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:3px;font-size:14px;background:transparent}
+.cal-cell.dim{opacity:.32}
+.cal-cell.today{box-shadow:inset 0 0 0 2px var(--accent);font-weight:700}
+.cal-cell.sel{background:var(--accent);color:#fff;font-weight:700}
+.cal-dots{display:flex;gap:3px;justify-content:center;min-height:6px}
+.cal-dots i{width:6px;height:6px;border-radius:3px;display:block}
+.cal-cell.sel .cal-dots i{background:#fff !important}
+.top-bar-tools{display:flex;gap:8px;margin:6px 0 10px}
+.top-bar-tools button{flex:1}
+.adv-box{margin-top:10px;border:1px solid var(--line);border-radius:12px;padding:8px 10px;background:var(--card)}
+.adv-box summary{font-size:13px;color:var(--muted);cursor:pointer;font-weight:700}
+.ai-btn{height:44px;padding:0 11px;border-radius:22px;background:var(--accent-soft);color:var(--accent);font-size:13px;font-weight:700;flex:none;white-space:nowrap}
 a{color:var(--accent)}
 </style>
 </head>
@@ -177,7 +198,8 @@ a{color:var(--accent)}
     <div class="comp-row">
       <button class="mic" id="micTask" hidden aria-label="語音輸入">🎙️</button>
       <button type="button" class="mic" id="photoTask" aria-label="拍手寫行事曆" title="拍手寫行事曆匯入">📷</button>
-      <div class="hint" style="flex:1" id="micHint">點輸入框說，或按 📷 拍手寫行事曆</div>
+      <button type="button" class="ai-btn" id="aiTask" aria-label="AI整理長句" title="用免費 AI 整理口語長句或備忘錄">✨ AI</button>
+      <div class="hint" style="flex:1" id="micHint">可語音、拍行事曆或按 ✨ AI 整理</div>
       <button class="btn" id="addTask">加入</button>
     </div>
     <div class="preview" id="taskPreview"></div>
@@ -195,7 +217,8 @@ a{color:var(--accent)}
     <textarea id="classInput" rows="2" placeholder="例：今天上到第三課，下週三考第三課單字，第二課學習單沒交的有小明、小華，阿哲要補考第二課"></textarea>
     <div class="comp-row">
       <button class="mic" id="micClass" hidden aria-label="語音輸入">🎙️</button>
-      <div class="hint" style="flex:1">進度・考試・缺交・訂正・補考，一次說完會自動分好</div>
+      <button type="button" class="mic" id="photoClass" aria-label="拍缺交名單" title="拍黑板或紙本缺交名單">📷</button>
+      <div class="hint" style="flex:1">進度・考試・缺交・訂正・補考，可說或拍名單</div>
       <button class="btn" id="addClass">記下</button>
     </div>
     <div class="preview" id="classPreview"></div>
@@ -884,10 +907,13 @@ function openCloudSheet() {
           <button class="btn ${profileId === "isis" ? "" : "ghost"}" id="cProfI">Isis</button>
         </div>
       </div>
-      <button class="btn" style="width:100%;margin-top:6px" id="cSplit">✨ 依同步時間拆回 Ashley／Isis</button>
-      <button class="btn ghost" style="width:100%;margin-top:8px" id="cPush">📤 把目前手機資料強制同步到雲端</button>
+      <button class="btn ghost" style="width:100%;margin-top:6px" id="cPush">📤 把目前手機資料強制同步到雲端</button>
       <button class="btn ghost" style="width:100%;margin-top:8px" id="cReload">🔄 重新同步雲端資料</button>
-      <button class="btn danger" style="width:100%;margin-top:8px" id="cClear">🧹 清空「${esc(profileLabel(profileId))}」的空間</button>
+      <details class="adv-box">
+        <summary>🛠️ 進階維護工具（拆回雙人資料／清空空間）</summary>
+        <button class="btn ghost" style="width:100%;margin-top:8px" id="cSplit">✨ 依同步時間拆回 Ashley／Isis</button>
+        <button class="btn danger" style="width:100%;margin-top:8px" id="cClear">🧹 清空「${esc(profileLabel(profileId))}」的空間</button>
+      </details>
       <button class="btn danger" style="width:100%;margin-top:10px" id="cOut">登出雲端帳號</button>`);
     $("#x").onclick = closeSheet;
     $("#cProfA").onclick = () => { switchProfile("ashley"); closeSheet(); };
@@ -1397,12 +1423,97 @@ function renderToday() {
   $("#todayList").innerHTML = h;
 }
 
+let ovMode = "list";
+let calY = today0().getFullYear(), calM = today0().getMonth(), calSel = todayKey();
+
+function renderMonthCalendarHTML() {
+  const tk = todayKey();
+  const first = new Date(calY, calM, 1);
+  const startDow = first.getDay();
+  const daysInMonth = new Date(calY, calM + 1, 0).getDate();
+  const prevDays = new Date(calY, calM, 0).getDate();
+  const dayStats = {};
+  const touch = k => (dayStats[k] || (dayStats[k] = { red: false, open: false, done: false }));
+  for (const t of tasks()) {
+    if (!t.day) continue;
+    const st = touch(t.day);
+    if (t.done) st.done = true;
+    else {
+      if (t.deadline || t.day < tk) st.red = true;
+      else st.open = true;
+    }
+  }
+  for (const e of Object.values(D.entries)) {
+    if (e.done || e.quick || e.kind === "progress" || !e.day) continue;
+    const st = touch(e.day);
+    if (e.kind === "exam" || e.day <= tk) st.red = true;
+    else st.open = true;
+  }
+
+  let cells = "";
+  for (let i = 0; i < 42; i++) {
+    let y = calY, m = calM, d = i - startDow + 1, dim = false;
+    if (d <= 0) {
+      d = prevDays + d;
+      m--; if (m < 0) { m = 11; y--; }
+      dim = true;
+    } else if (d > daysInMonth) {
+      d = d - daysInMonth;
+      m++; if (m > 11) { m = 0; y++; }
+      dim = true;
+    }
+    const k = y + "-" + pad(m + 1) + "-" + pad(d);
+    const st = dayStats[k];
+    let dots = "";
+    if (st) {
+      if (st.red) dots += `<i style="background:var(--red)"></i>`;
+      if (st.open) dots += `<i style="background:var(--accent)"></i>`;
+      if (!st.red && !st.open && st.done) dots += `<i style="background:var(--green)"></i>`;
+    }
+    cells += `<button type="button" class="cal-cell ${dim ? "dim" : ""} ${k === tk ? "today" : ""} ${k === calSel ? "sel" : ""}" data-calday="${k}"><span>${d}</span><span class="cal-dots">${dots}</span></button>`;
+  }
+
+  const selTasks = tasks().filter(t => t.day === calSel).sort((a, b) => (a.done - b.done) || byTime(a, b));
+  const selEntries = Object.values(D.entries).filter(e => !e.quick && e.kind !== "progress" && e.day === calSel);
+  const openSel = selTasks.filter(t => !t.done);
+  let detail = `<div class="dayhead ${calSel === tk ? "today" : ""}"><span>${esc(dayLabel(calSel))}</span><span><button type="button" class="sec-btn" data-act="addonday">➕ 新增</button>${openSel.length ? ` <button type="button" class="sec-btn" data-act="caldayics">📅 行事曆</button>` : ""}</span></div>`;
+  if (selTasks.length || selEntries.length) {
+    detail += `<div class="card">` + selTasks.map(t => taskRow(t)).join("")
+      + selEntries.map(e => { const c = D.classes[e.classId], kd = KIND[e.kind]; return `<div class="item ${e.done ? "done" : ""}"><div class="body" data-entry="${e.id}"><div class="t">${kd.icon} <b>${esc(c ? c.name : "")}</b> ${kd.label}：${esc(e.title)}</div></div></div>`; }).join("")
+      + `</div>`;
+  } else {
+    detail += `<div class="card"><div class="hint" style="text-align:center;padding:8px 0">這一天目前沒有安排，點右上「➕ 新增」就能加！</div></div>`;
+  }
+
+  return `<div class="card">
+    <div class="cal-head">
+      <button type="button" class="btn ghost small" data-act="calprev">‹ 上月</button>
+      <b>${calY} 年 ${calM + 1} 月</b>
+      <div>
+        <button type="button" class="btn ghost small" data-act="calnow">今天</button>
+        <button type="button" class="btn ghost small" data-act="calnext">下月 ›</button>
+      </div>
+    </div>
+    <div class="cal-grid">${["日","一","二","三","四","五","六"].map(w => `<div class="cal-wd">${w}</div>`).join("")}${cells}</div>
+    <div class="mini" style="margin-top:8px;display:flex;gap:10px;justify-content:center"><span>🔴 截止／考試／逾期</span><span>🟠 待辦</span><span>🟢 全完成</span></div>
+  </div>${detail}`;
+}
+
 function renderOverview() {
   const tk = todayKey(), t0 = today0();
   const overdue = tasks().filter(t => !t.done && t.day < tk).sort((a, b) => a.day.localeCompare(b.day));
   const upcomingDL = tasks().filter(t => !t.done && t.deadline && t.day >= tk && diffDays(t.day) <= 14).sort((a, b) => a.day.localeCompare(b.day));
-  let h = `<div class="card greet"><img src="${img("week")}" alt=""><div><div class="big">接下來兩週</div><div class="sub">${upcomingDL.length ? `有 <b>${upcomingDL.length}</b> 個截止要注意` : "沒有迫在眉睫的截止，很好！"}</div></div></div>`;
-  h += `<button type="button" class="btn ghost" style="width:100%;margin:4px 0 8px" data-act="photoscan">📷 拍手寫行事曆／照片自動匯入待辦</button>`;
+  let h = `<div class="card greet"><img src="${img("week")}" alt=""><div><div class="big">行程總覽</div><div class="sub">${upcomingDL.length ? `兩週內有 <b>${upcomingDL.length}</b> 個截止要注意` : "兩週內沒有迫在眉睫的截止，很好！"}</div></div></div>`;
+  h += `<div class="seg">
+    <button type="button" class="${ovMode === "list" ? "on" : ""}" data-act="ovlist">📋 兩週清單</button>
+    <button type="button" class="${ovMode === "cal" ? "on" : ""}" data-act="ovcal">🗓️ 月曆格子</button>
+  </div>`;
+  h += `<button type="button" class="btn ghost" style="width:100%;margin:2px 0 8px" data-act="photoscan">📷 拍手寫行事曆／照片自動匯入待辦</button>`;
+  if (ovMode === "cal") {
+    h += renderMonthCalendarHTML();
+    $("#overviewList").innerHTML = h;
+    return;
+  }
   if (overdue.length) h += `<div class="dayhead" style="color:var(--red)">⏰ 逾期未完成 <small>${overdue.length} 件</small></div><div class="card">${overdue.map(t => taskRow(t, { showDay: true })).join("")}</div>`;
   for (let i = 0; i < 14; i++) {
     const k = dkey(addDays(t0, i));
@@ -2178,7 +2289,9 @@ function openImport() {
 $("#taskInput").addEventListener("input", updateTaskPreview);
 $("#classInput").addEventListener("input", updateClassPreview);
 $("#addTask").onclick = addTasks;
-$("#photoTask").onclick = openPhotoScanSheet;
+$("#photoTask").onclick = () => openPhotoScanSheet("calendar");
+$("#aiTask").onclick = aiOrganizeTaskInput;
+$("#photoClass").onclick = () => openPhotoScanSheet("class");
 $("#addClass").onclick = addClassEntries;
 $("#addStu").onclick = addStudents;
 $("#impStu").onclick = openImport;
@@ -2191,10 +2304,16 @@ $("#profSwitch").onclick = e => {
 };
 $("#tabs").onclick = e => { const b = e.target.closest("button"); if (b) setTab(b.dataset.tab); };
 document.addEventListener("click", e => {
-  const el = e.target.closest("[data-toggle],[data-edit],[data-caltask],[data-entry],[data-entrydone],[data-stu],[data-selclass],[data-classlog],[data-classedit],[data-student],[data-act],[data-missing],[data-session],[data-handin],[data-quickin]");
+  const el = e.target.closest("[data-toggle],[data-edit],[data-caltask],[data-calday],[data-entry],[data-entrydone],[data-stu],[data-selclass],[data-classlog],[data-classedit],[data-student],[data-act],[data-missing],[data-session],[data-handin],[data-quickin]");
   if (!el) return;
   const d = el.dataset;
   if (d.toggle) toggleTask(d.toggle);
+  else if (d.calday) {
+    calSel = d.calday;
+    const dt = parseKey(d.calday);
+    calY = dt.getFullYear(); calM = dt.getMonth();
+    renderOverview();
+  }
   else if (d.caltask) { e.stopPropagation(); const t = D.tasks[d.caltask]; if (t) exportTasksToICS([t], (t.title || "待辦") + "_提醒.ics"); }
   else if (d.stu) {
     e.stopPropagation();
@@ -2240,7 +2359,18 @@ document.addEventListener("click", e => {
     else if (a === "overview") setTab("overview");
     else if (a === "settings") openSettings();
     else if (a === "cloud") openCloudSheet();
-    else if (a === "photoscan") openPhotoScanSheet();
+    else if (a === "photoscan") openPhotoScanSheet("calendar");
+    else if (a === "ovlist") { ovMode = "list"; renderOverview(); }
+    else if (a === "ovcal") { ovMode = "cal"; renderOverview(); }
+    else if (a === "calprev") { calM--; if (calM < 0) { calM = 11; calY--; } renderOverview(); }
+    else if (a === "calnext") { calM++; if (calM > 11) { calM = 0; calY++; } renderOverview(); }
+    else if (a === "calnow") { const n = today0(); calY = n.getFullYear(); calM = n.getMonth(); calSel = todayKey(); renderOverview(); }
+    else if (a === "caldayics") {
+      const list = tasks().filter(t => !t.done && t.day === calSel).sort(byTime);
+      if (!list.length) { toast("這天沒有未完成待辦", "cozy"); return; }
+      exportTasksToICS(list, `語音待辦_${calSel}.ics`);
+    }
+    else if (a === "addonday") { openQuickAddOnDay(calSel); }
     else if (a === "caltoday") {
       const tk = todayKey();
       const list = tasks().filter(t => !t.done && t.day <= tk).sort((x, y) => x.day.localeCompare(y.day) || byTime(x, y));
@@ -2394,41 +2524,20 @@ function compressPhotoToBase64(file, maxSide = 1600) {
   });
 }
 
-async function analyzeCalendarPhoto(base64, mimeType, apiKey) {
-  const now = new Date();
-  const tk = todayKey();
-  const rocY = now.getFullYear() - 1911;
-  const periodGuide = S().periods.map((p, i) => `第${i + 1}節=${toHHMM(p[0])}~${toHHMM(p[1])}`).join("、");
-  const prompt = [
-    "你是一個台灣老師專用的手寫行事曆與待辦辨識助手。",
-    `今天是西元 ${tk}（民國 ${rocY} 年 ${now.getMonth() + 1} 月 ${now.getDate()} 日，星期${WD[now.getDay()]}）。`,
-    `學校節次參考：${periodGuide}。`,
-    "請仔細閱讀圖片中的手寫字、月曆表格、週曆、便利貼或公告截圖，精準對齊每一格的日期數字與手寫事項，萃取出所有行程與待辦。",
-    "重要規則：",
-    "1. 只萃取圖片中實際看得到的事項，不要憑空編造。",
-    "2. 若是月曆或週曆表格，請嚴格確認每一格的日期數字，把該格裡的所有手寫事項各自拆成獨立項目，並對應正確的 YYYY-MM-DD。",
-    "3. 若只寫月/日（例如 12/25）或只有日期數字（例如 25），請依圖片月份與今天日期合理推斷西元年份（民國年請自動加 1911）。",
-    "4. 若有明確時間（如 14:00、下午2點、第3節），轉成 24 小時制 HH:MM；沒有時間就填 null。",
-    "5. tags 可從 [\"教學\",\"會議\",\"行政\",\"家長\",\"個案\",\"個人\"] 挑選合適分類（可空陣列）。",
-    "6. 若某筆手寫字稍微模糊不確定，請照最可能意思填 title，並在 note 簡短註明「手寫較模糊請確認」。",
-    "請只輸出符合此格式的純 JSON：",
-    '{"notes":"簡短說明辨識結果","items":[{"title":"事項內容","day":"YYYY-MM-DD","time":"HH:MM或null","deadline":false,"tags":[],"student":"","note":""}]}'
-  ].join("\n");
+const AI_MODE_LS = "voicetodo_ai_mode_v1";
+let aiSmartMode = false;
+try { aiSmartMode = localStorage.getItem(AI_MODE_LS) === "smart"; } catch (e) {}
 
+async function callGeminiJSON(parts, smartMode = aiSmartMode) {
+  const apiKey = getGeminiKey();
+  if (!apiKey) throw new Error("尚未設定免費 Gemini 金鑰");
   const body = {
-    contents: [{
-      parts: [
-        { text: prompt },
-        { inline_data: { mime_type: mimeType, data: base64 } }
-      ]
-    }],
-    generationConfig: {
-      temperature: 0.1,
-      responseMimeType: "application/json"
-    }
+    contents: [{ parts }],
+    generationConfig: { temperature: 0.1, responseMimeType: "application/json" }
   };
-
-  const models = ["gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.5-flash", "gemini-flash-latest"];
+  const models = smartMode
+    ? ["gemini-3.8-flash", "gemini-3.5-flash", "gemini-flash-latest", "gemini-3.5-flash-lite"]
+    : ["gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.8-flash", "gemini-flash-latest"];
   let lastErr = "辨識失敗";
   for (const model of models) {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
@@ -2445,18 +2554,127 @@ async function analyzeCalendarPhoto(base64, mimeType, apiKey) {
       if (resp.status === 403) throw new Error("金鑰沒有權限，請確認是從 Google AI Studio 建立的免費金鑰。");
       throw new Error(msg);
     }
-    const parts = (j?.candidates?.[0]?.content?.parts || []).filter(p => !p.thought && typeof p.text === "string");
-    const raw = parts.map(p => p.text).join("").trim();
+    const respParts = (j?.candidates?.[0]?.content?.parts || []).filter(p => !p.thought && typeof p.text === "string");
+    const raw = respParts.map(p => p.text).join("").trim();
     const cleaned = raw.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
     const m = cleaned.match(/\{[\s\S]*\}/);
-    const parsed = JSON.parse(m ? m[0] : cleaned);
-    if (!parsed || !Array.isArray(parsed.items)) throw new Error("AI 回傳格式異常，請再拍一張清楚一點的照片試試。");
-    return parsed;
+    return { parsed: JSON.parse(m ? m[0] : cleaned), model };
   }
   throw new Error(lastErr);
 }
 
-function openPhotoScanSheet() {
+function normTitle(s) {
+  return String(s || "").toLowerCase().replace(/[\s，,。、：:！!？?（）()【】\[\]\-_/🐾]/g, "");
+}
+function findSimilarTask(day, title) {
+  const n = normTitle(title);
+  if (!n) return null;
+  for (const t of tasks()) {
+    if (t.day !== day) continue;
+    const tn = normTitle(t.title);
+    if (!tn) continue;
+    if (tn === n || (n.length >= 3 && (tn.includes(n) || n.includes(tn)))) return t;
+  }
+  return null;
+}
+
+async function analyzeCalendarPhoto(base64, mimeType, smartMode) {
+  const now = new Date(), tk = todayKey(), rocY = now.getFullYear() - 1911;
+  const periodGuide = S().periods.map((p, i) => `第${i + 1}節=${toHHMM(p[0])}~${toHHMM(p[1])}`).join("、");
+  const prompt = [
+    "你是一個台灣老師專用的手寫行事曆與待辦辨識助手。",
+    `今天是西元 ${tk}（民國 ${rocY} 年 ${now.getMonth() + 1} 月 ${now.getDate()} 日，星期${WD[now.getDay()]}）。`,
+    `學校節次參考：${periodGuide}。`,
+    "請仔細閱讀圖片中的手寫字、月曆表格、週曆、便利貼或公告截圖，精準對齊每一格的日期數字與手寫事項，萃取出所有行程與待辦。",
+    "重要規則：",
+    "1. 只萃取圖片中實際看得到的事項，不要憑空編造。",
+    "2. 若是月曆或週曆表格，請嚴格確認每一格的日期數字，把該格裡的所有手寫事項各自拆成獨立項目，並對應正確的 YYYY-MM-DD。",
+    "3. 若只寫月/日（例如 12/25）或只有日期數字（例如 25），請依圖片月份與今天日期合理推斷西元年份（民國年請自動加 1911）。",
+    "4. 若有明確時間（如 14:00、下午2點、第3節），轉成 24 小時制 HH:MM；沒有時間就填 null。",
+    "5. tags 可從 [\"教學\",\"會議\",\"行政\",\"家長\",\"個案\",\"個人\"] 挑選合適分類（可空陣列）。",
+    "6. 若某筆手寫字稍微模糊不確定，請照最可能意思填 title，並在 note 簡短註明「手寫較模糊請確認」。",
+    "請只輸出符合此格式的純 JSON：",
+    '{"notes":"簡短說明辨識結果","items":[{"title":"事項內容","day":"YYYY-MM-DD","time":"HH:MM或null","deadline":false,"tags":[],"student":"","note":""}]}'
+  ].join("\n");
+  const { parsed, model } = await callGeminiJSON([
+    { text: prompt },
+    { inline_data: { mime_type: mimeType, data: base64 } }
+  ], smartMode);
+  if (!parsed || !Array.isArray(parsed.items)) throw new Error("AI 回傳格式異常，請再拍一張清楚一點的照片試試。");
+  parsed._model = model;
+  return parsed;
+}
+
+async function analyzeClassPhoto(base64, mimeType, smartMode) {
+  const tk = todayKey();
+  const clsList = classes().map(c => c.name).join("、") || "無";
+  const stuList = Object.values(D.students).slice(0, 80).map(s => `${s.cls || ""}${s.seat ? s.seat + "號" : ""}${s.name}`).join("、");
+  const prompt = [
+    "你是一個台灣老師專用的「班級缺交／補考／訂正／黑板作業」照片辨識助手。",
+    `今天是 ${tk}。老師目前建立的班級有：${clsList}。`,
+    stuList ? `已知學生參考：${stuList}。` : "",
+    "請讀取圖片中的黑板字、缺交名單、考卷未交表、訂正名單或補考通知，整理成班級紀錄清單。",
+    "kind 只能是以下五種之一：homework（作業缺交）、correction（訂正）、makeup（補考）、exam（考試）、progress（進度）。",
+    "重要規則：",
+    "1. 若有多項不同作業或不同班級，請拆成多筆 entries。",
+    "2. students 放尚未完成／缺交／需補考的學生姓名（陣列，若只有座號可寫「X號」並嘗試對照已知學生）。",
+    "3. className 盡量對應老師已有的班級名稱；圖片看不出班級則填空字串。",
+    "請只輸出符合此格式的純 JSON：",
+    '{"notes":"簡短說明辨識結果","entries":[{"className":"班級名稱或空字串","kind":"homework","title":"項目名稱（例：第三課學習單）","day":"YYYY-MM-DD","students":["學生甲","學生乙"],"note":""}]}'
+  ].join("\n");
+  const { parsed, model } = await callGeminiJSON([
+    { text: prompt },
+    { inline_data: { mime_type: mimeType, data: base64 } }
+  ], smartMode);
+  if (!parsed || !Array.isArray(parsed.entries)) throw new Error("AI 回傳格式異常，請再拍一張試試。");
+  parsed._model = model;
+  return parsed;
+}
+
+async function aiOrganizeTaskInput() {
+  const txt = ($("#taskInput") && $("#taskInput").value || "").trim();
+  if (!txt) {
+    toast("先說一段話或貼上備忘錄文字，再按 ✨ AI 整理喔！", "listening");
+    return;
+  }
+  if (!getGeminiKey()) {
+    openPhotoScanSheet("calendar");
+    return;
+  }
+  openSheet(`<h3>✨ AI 整理待辦（${esc(profileLabel(profileId))}）<button class="iconbtn" id="x">✕</button></h3>
+    <div id="pArea"><div class="card" style="text-align:center"><div style="font-weight:700">🐱 咪咪正在幫你把口語整理成待辦…</div><div class="hint" style="margin-top:4px">馬上就好，整理完會先讓你檢查</div></div></div>`);
+  $("#x").onclick = closeSheet;
+  try {
+    const now = new Date(), tk = todayKey(), rocY = now.getFullYear() - 1911;
+    const periodGuide = S().periods.map((p, i) => `第${i + 1}節=${toHHMM(p[0])}~${toHHMM(p[1])}`).join("、");
+    const stuNames = Object.values(D.students).slice(0, 60).map(s => s.name).join("、");
+    const prompt = [
+      "你是一個台灣老師專用的語音待辦與備忘錄整理助手。",
+      `今天是西元 ${tk}（民國 ${rocY} 年 ${now.getMonth() + 1} 月 ${now.getDate()} 日，星期${WD[now.getDay()]}）。`,
+      `學校節次參考：${periodGuide}。`,
+      stuNames ? `老師的學生名單參考：${stuNames}。` : "",
+      "請把下面這段口語語音或手打備忘錄，拆成一筆一筆清楚的待辦事項（精準換算日期、時間、是否截止、學生姓名與分類 tags）。",
+      "tags 只能從 [\"教學\",\"會議\",\"行政\",\"家長\",\"個案\",\"個人\"] 挑選。",
+      "請只輸出純 JSON：",
+      '{"notes":"簡短總結整理了幾件事","items":[{"title":"精簡明確的待辦事項","day":"YYYY-MM-DD","time":"HH:MM或null","deadline":false,"tags":[],"student":"","note":""}]}',
+      "\n【使用者輸入】：\n" + txt
+    ].join("\n");
+    const { parsed, model } = await callGeminiJSON([{ text: prompt }], aiSmartMode);
+    const items = (parsed && parsed.items) || [];
+    if (!items.length) {
+      $("#pArea").innerHTML = `<div class="banner">沒有偵測到明確的待辦事項，可以補幾個字再試一次！</div>`;
+      return;
+    }
+    renderScanReview("", `${parsed.notes || `整理出 ${items.length} 筆待辦`}（${model}）`, items, () => {
+      $("#taskInput").value = "";
+      updateTaskPreview();
+    });
+  } catch (e) {
+    $("#pArea").innerHTML = `<div class="auth-err">AI 整理失敗：${esc(e && e.message ? e.message : "請再試一次")}</div>`;
+  }
+}
+
+function openPhotoScanSheet(defaultTarget = "calendar") {
   const key = getGeminiKey();
   if (!key) {
     openSheet(`<h3>📷 拍手寫行事曆（免費 AI）<button class="iconbtn" id="x">✕</button></h3>
@@ -2475,13 +2693,22 @@ function openPhotoScanSheet() {
       if (!v || v.length < 20) { $("#gKeyErr").textContent = "請貼上完整的 Gemini API Key（通常是 AIza 開頭）。"; return; }
       await saveGeminiKey(v);
       toast("金鑰存好了！可以拍照囉 📷", "proud");
-      openPhotoScanSheet();
+      openPhotoScanSheet(defaultTarget);
     };
     return;
   }
 
-  openSheet(`<h3>📷 拍手寫行事曆（${esc(profileLabel(profileId))}）<button class="iconbtn" id="x">✕</button></h3>
-    <div class="hint" style="margin-bottom:10px">拍下紙本手寫月曆、記事本、白板或選相簿截圖，AI 會自動辨識手寫字與日期，讓你檢查確認後一鍵加入「<b>${esc(profileLabel(profileId))}</b>」的待辦！</div>
+  let scanTarget = defaultTarget === "class" ? "class" : "calendar";
+  openSheet(`<h3>📷 免費 AI 拍照辨識（${esc(profileLabel(profileId))}）<button class="iconbtn" id="x">✕</button></h3>
+    <div class="seg" id="pTargetSeg">
+      <button type="button" data-pt="calendar" class="${scanTarget === "calendar" ? "on" : ""}">📅 行事曆 → 待辦</button>
+      <button type="button" data-pt="class" class="${scanTarget === "class" ? "on" : ""}">📋 缺交名單 → 班級</button>
+    </div>
+    <div class="seg" id="pModeSeg">
+      <button type="button" data-pm="fast" class="${!aiSmartMode ? "on" : ""}">⚡ 快速模式（3.5 Lite）</button>
+      <button type="button" data-pm="smart" class="${aiSmartMode ? "on" : ""}">🧠 超聰明（3.8 Flash）</button>
+    </div>
+    <div class="hint" id="pDesc" style="margin-bottom:10px"></div>
     <div class="two">
       <button type="button" class="btn" id="pCam">📷 拍照掃描</button>
       <button type="button" class="btn ghost" id="pAlb">🖼️ 從相簿選照片</button>
@@ -2491,29 +2718,58 @@ function openPhotoScanSheet() {
     <div id="pArea" style="margin-top:10px"></div>
     <div style="text-align:right;margin-top:10px"><button type="button" class="mini" id="pChKey" style="text-decoration:underline">更換／清除 Gemini 金鑰</button></div>`);
   $("#x").onclick = closeSheet;
+
+  const updateDesc = () => {
+    $("#pDesc").innerHTML = scanTarget === "calendar"
+      ? `拍紙本手寫月曆、記事本或截圖，自動辨識日期並防重複，加入「<b>${esc(profileLabel(profileId))}</b>」的待辦！`
+      : `拍黑板作業、紙本缺交名單或補考表，自動辨識班級與學生名單，一鍵記進「<b>🏫 班級</b>」！`;
+  };
+  updateDesc();
+  $("#pTargetSeg").onclick = e => {
+    const b = e.target.closest("[data-pt]"); if (!b) return;
+    scanTarget = b.dataset.pt;
+    $("#pTargetSeg").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+    updateDesc();
+  };
+  $("#pModeSeg").onclick = e => {
+    const b = e.target.closest("[data-pm]"); if (!b) return;
+    aiSmartMode = b.dataset.pm === "smart";
+    try { localStorage.setItem(AI_MODE_LS, aiSmartMode ? "smart" : "fast"); } catch (err) {}
+    $("#pModeSeg").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+  };
+
   $("#pCam").onclick = () => $("#pCamIn").click();
   $("#pAlb").onclick = () => $("#pAlbIn").click();
   $("#pChKey").onclick = async () => {
     if (await ask("清除目前儲存的 Gemini 金鑰並重新輸入？", "重新設定")) {
       await saveGeminiKey("");
-      openPhotoScanSheet();
-    } else openPhotoScanSheet();
+      openPhotoScanSheet(scanTarget);
+    } else openPhotoScanSheet(scanTarget);
   };
 
   const handleFile = async file => {
     if (!file) return;
     const area = $("#pArea");
-    area.innerHTML = `<div class="card" style="text-align:center"><div style="font-weight:700">🐱 咪咪正在努力閱讀你的手寫行事曆…</div><div class="hint" style="margin-top:4px">大約需要 3～8 秒，請稍等一下</div></div>`;
+    const modeLabel = aiSmartMode ? "超聰明模式（3.8 Flash，約 5～15 秒）" : "快速模式（3.5 Lite，約 2～6 秒）";
+    area.innerHTML = `<div class="card" style="text-align:center"><div style="font-weight:700">🐱 咪咪正在努力閱讀照片…</div><div class="hint" style="margin-top:4px">${modeLabel}</div></div>`;
     try {
       const { dataUrl, base64, mimeType } = await compressPhotoToBase64(file);
-      area.innerHTML = `<img class="scan-thumb" src="${dataUrl}" alt="照片預覽"><div class="card" style="text-align:center"><div style="font-weight:700">🐱 正在辨識手寫日期與事項…</div><div class="hint" style="margin-top:4px">辨識完會先讓你檢查再加入</div></div>`;
-      const res = await analyzeCalendarPhoto(base64, mimeType, getGeminiKey());
-      const items = res.items || [];
-      if (!items.length) {
-        area.innerHTML = `<img class="scan-thumb" src="${dataUrl}" alt=""><div class="banner">這張照片裡沒有辨識到行事曆或待辦事項，可以換亮一點的角度再拍一張試試！</div>`;
-        return;
+      area.innerHTML = `<img class="scan-thumb" src="${dataUrl}" alt="照片預覽"><div class="card" style="text-align:center"><div style="font-weight:700">🐱 正在辨識手寫內容…</div><div class="hint" style="margin-top:4px">${modeLabel}</div></div>`;
+      if (scanTarget === "class") {
+        const res = await analyzeClassPhoto(base64, mimeType, aiSmartMode);
+        if (!res.entries.length) {
+          area.innerHTML = `<img class="scan-thumb" src="${dataUrl}" alt=""><div class="banner">這張照片裡沒有辨識到缺交或班級項目，可以換個角度再拍一張！</div>`;
+          return;
+        }
+        renderClassScanReview(dataUrl, `${res.notes || `辨識到 ${res.entries.length} 筆班級紀錄`}（${res._model}）`, res.entries);
+      } else {
+        const res = await analyzeCalendarPhoto(base64, mimeType, aiSmartMode);
+        if (!res.items.length) {
+          area.innerHTML = `<img class="scan-thumb" src="${dataUrl}" alt=""><div class="banner">這張照片裡沒有辨識到行事曆或待辦事項，可以換亮一點的角度再拍一張試試！</div>`;
+          return;
+        }
+        renderScanReview(dataUrl, `${res.notes || `辨識到 ${res.items.length} 筆事項`}（${res._model}）`, res.items);
       }
-      renderScanReview(dataUrl, res.notes || `辨識到 ${items.length} 筆事項`, items);
     } catch (e) {
       area.innerHTML = `<div class="auth-err">辨識失敗：${esc(e && e.message ? e.message : "請再試一次")}</div>`;
     }
@@ -2522,27 +2778,31 @@ function openPhotoScanSheet() {
   $("#pAlbIn").onchange = e => { handleFile(e.target.files[0]); e.target.value = ""; };
 }
 
-function renderScanReview(thumbUrl, summaryNote, items) {
+function renderScanReview(thumbUrl, summaryNote, items, onDone) {
   const area = $("#pArea");
   if (!area) return;
+  let dupCount = 0;
   const rows = items.map((it, idx) => {
     const day = /^\d{4}-\d{2}-\d{2}$/.test(it.day || "") ? it.day : todayKey();
     const time = /^\d{2}:\d{2}$/.test(it.time || "") ? it.time : "";
+    const dup = findSimilarTask(day, it.title);
+    if (dup) dupCount++;
     return `<div class="scan-card" data-sidx="${idx}">
       <div class="scan-row">
-        <input type="checkbox" class="sc-chk" checked>
+        <input type="checkbox" class="sc-chk" ${dup ? "" : "checked"}>
         <input type="text" class="sc-title" value="${esc(it.title || "")}" placeholder="待辦內容">
       </div>
       <div class="scan-meta">
         <input type="date" class="sc-day" value="${esc(day)}">
         <input type="time" class="sc-time" value="${esc(time)}">
       </div>
+      ${dup ? `<div class="scan-dup">⚠️ 當天待辦已有類似項目「${esc(dup.title)}」（已自動取消勾選）</div>` : ""}
       ${it.note ? `<div class="mini" style="margin-top:4px">備註：${esc(it.note)}</div>` : ""}
     </div>`;
   }).join("");
 
-  area.innerHTML = `<img class="scan-thumb" src="${thumbUrl}" alt="照片預覽">
-    <div class="banner">✨ ${esc(summaryNote)}（點文字或日期可直接修改，勾選要加入的項目）</div>
+  area.innerHTML = `${thumbUrl ? `<img class="scan-thumb" src="${thumbUrl}" alt="照片預覽">` : ""}
+    <div class="banner">✨ ${esc(summaryNote)}${dupCount ? `（偵測到 ${dupCount} 筆可能重複，已自動取消勾選）` : ""}</div>
     <div id="scList">${rows}</div>
     <button type="button" class="btn" style="width:100%;margin-top:10px" id="scAdd">✅ 加入勾選的待辦（存入 ${esc(profileLabel(profileId))}）</button>
     <button type="button" class="btn ghost" style="width:100%;margin-top:8px" id="scAddCal">📅 加入待辦＋同步加到 iPhone 行事曆</button>`;
@@ -2580,16 +2840,187 @@ function renderScanReview(thumbUrl, summaryNote, items) {
     const list = collectSelected();
     if (!list.length) { toast("請至少勾選 1 筆待辦", "worried"); return; }
     for (const t of list) put("tasks", t);
+    if (onDone) onDone();
     closeSheet();
-    toast(`已加入 ${list.length} 筆手寫行程到 ${profileLabel(profileId)} 🐾`, "proud");
+    toast(`已加入 ${list.length} 筆到 ${profileLabel(profileId)} 🐾`, "proud");
   };
   $("#scAddCal").onclick = () => {
     const list = collectSelected();
     if (!list.length) { toast("請至少勾選 1 筆待辦", "worried"); return; }
     for (const t of list) put("tasks", t);
+    if (onDone) onDone();
     closeSheet();
     exportTasksToICS(list, `手寫行事曆_${todayKey()}.ics`);
   };
+}
+
+function renderClassScanReview(thumbUrl, summaryNote, entries) {
+  const area = $("#pArea");
+  if (!area) return;
+  const cs = classes();
+  const findClassId = name => {
+    const n = String(name || "").trim();
+    if (n) {
+      const exact = cs.find(c => c.name === n || c.name.includes(n) || n.includes(c.name));
+      if (exact) return exact.id;
+    }
+    return selClass || (cs[0] && cs[0].id) || "";
+  };
+  const rows = entries.map((en, idx) => {
+    const cid = findClassId(en.className);
+    const k = KIND[en.kind] ? en.kind : "homework";
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(en.day || "") ? en.day : todayKey();
+    const stuStr = Array.isArray(en.students) ? en.students.join("、") : "";
+    return `<div class="scan-card" data-cidx="${idx}">
+      <div class="scan-row">
+        <input type="checkbox" class="cs-chk" checked>
+        <input type="text" class="cs-title" value="${esc(en.title || "")}" placeholder="作業／考試項目">
+      </div>
+      <div class="scan-meta">
+        <select class="cs-cls">${cs.map(c => `<option value="${c.id}" ${c.id === cid ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select>
+        <select class="cs-kind">${Object.entries(KIND).map(([kk, v]) => `<option value="${kk}" ${kk === k ? "selected" : ""}>${v.icon} ${v.label}</option>`).join("")}</select>
+      </div>
+      <div class="scan-meta">
+        <input type="date" class="cs-day" value="${esc(day)}">
+        <input type="text" class="cs-stu" value="${esc(stuStr)}" placeholder="同學（用、分開）">
+      </div>
+    </div>`;
+  }).join("");
+
+  area.innerHTML = `<img class="scan-thumb" src="${thumbUrl}" alt="照片預覽">
+    <div class="banner">📋 ${esc(summaryNote)}（確認班級與名單後即可一鍵存入班級紀錄）</div>
+    <div id="csList">${rows}</div>
+    <button type="button" class="btn" style="width:100%;margin-top:10px" id="csAdd">✅ 加入勾選的班級紀錄</button>`;
+
+  $("#csAdd").onclick = () => {
+    let n = 0;
+    document.querySelectorAll("#csList .scan-card").forEach(card => {
+      if (!card.querySelector(".cs-chk").checked) return;
+      const title = card.querySelector(".cs-title").value.trim();
+      if (!title) return;
+      const classId = card.querySelector(".cs-cls").value;
+      const kind = card.querySelector(".cs-kind").value;
+      const day = card.querySelector(".cs-day").value || todayKey();
+      const students = namesFrom(card.querySelector(".cs-stu").value);
+      const orig = entries[+card.dataset.cidx] || {};
+      put("entries", {
+        id: "e" + uid(), classId, kind, title, day, students,
+        doneStudents: [], done: false, doneAt: null,
+        createdAt: Date.now(), note: String(orig.note || "").trim()
+      });
+      n++;
+    });
+    if (!n) { toast("請至少勾選 1 筆紀錄", "worried"); return; }
+    closeSheet();
+    setTab("classes");
+    toast(`已加入 ${n} 筆班級紀錄 🏫`, "proud");
+  };
+}
+
+/* ========== 快速在指定日期新增待辦 ========== */
+function openQuickAddOnDay(dayStr) {
+  openSheet(`<h3>➕ 新增待辦（${esc(dayLabel(dayStr))}）<button class="iconbtn" id="x">✕</button></h3>
+    <div class="field"><label>要做什麼</label><input id="qaTitle" placeholder="例如：交輔導紀錄、印學習單"></div>
+    <div class="two">
+      <div class="field"><label>日期</label><input type="date" id="qaDay" value="${esc(dayStr)}"></div>
+      <div class="field"><label>時間（選填）</label><input type="time" id="qaTime"></div>
+    </div>
+    <button type="button" class="btn" style="width:100%" id="qaSave">加入待辦</button>`);
+  $("#x").onclick = closeSheet;
+  setTimeout(() => { const el = $("#qaTitle"); if (el) el.focus(); }, 60);
+  $("#qaSave").onclick = () => {
+    const title = $("#qaTitle").value.trim();
+    if (!title) return;
+    put("tasks", {
+      id: "t" + uid(), title, day: $("#qaDay").value || dayStr,
+      time: toMin($("#qaTime").value), deadline: false, tags: [], student: "",
+      done: false, doneAt: null, createdAt: Date.now(), ruleId: null, note: ""
+    });
+    closeSheet();
+    toast("記下了 🐾", "proud");
+  };
+}
+
+/* ========== 全站關鍵字搜尋 ========== */
+function openSearchSheet() {
+  let scope = "all";
+  openSheet(`<h3>🔍 全站搜尋（${esc(profileLabel(profileId))}）<button class="iconbtn" id="x">✕</button></h3>
+    <div class="field" style="margin-bottom:8px"><input id="srIn" type="search" placeholder="輸入關鍵字、學生名字、班級、補考、家長…"></div>
+    <div class="picker" id="srScope">
+      <button type="button" data-sc="all" class="on">全部</button>
+      <button type="button" data-sc="tasks">待辦</button>
+      <button type="button" data-sc="entries">班級／缺交</button>
+      <button type="button" data-sc="students">學生</button>
+      <button type="button" data-sc="sessions">晤談</button>
+    </div>
+    <div id="srRes"></div>`);
+  $("#x").onclick = closeSheet;
+
+  const run = () => {
+    const q = ($("#srIn").value || "").trim().toLowerCase();
+    const box = $("#srRes");
+    if (!q) {
+      box.innerHTML = `<div class="hint" style="text-align:center;padding:18px 0">輸入任意字詞就能秒搜 <b>${esc(profileLabel(profileId))}</b> 的全部待辦、缺交、學生和晤談紀錄！</div>`;
+      return;
+    }
+    const match = s => String(s || "").toLowerCase().includes(q);
+    let html = "", total = 0;
+
+    if (scope === "all" || scope === "tasks") {
+      const ts = tasks().filter(t => match(t.title) || match(t.note) || match(t.student) || match(t.day) || (t.tags || []).some(match))
+        .sort((a, b) => (b.day || "").localeCompare(a.day || "")).slice(0, 40);
+      if (ts.length) {
+        total += ts.length;
+        html += `<h2 class="sec">☀️ 待辦事項 <span class="n">${ts.length}</span></h2><div class="card">${ts.map(t => taskRow(t, { showDay: true })).join("")}</div>`;
+      }
+    }
+    if (scope === "all" || scope === "entries") {
+      const es = Object.values(D.entries).filter(e => {
+        const cn = D.classes[e.classId]?.name || "";
+        return match(e.title) || match(e.note) || match(cn) || (e.students || []).some(match);
+      }).sort((a, b) => (b.day || "").localeCompare(a.day || "")).slice(0, 40);
+      if (es.length) {
+        total += es.length;
+        html += `<h2 class="sec">🏫 班級／缺交 <span class="n">${es.length}</span></h2><div class="card">${es.map(e => {
+          const c = D.classes[e.classId], k = KIND[e.kind] || { icon: "📌", label: "" };
+          return `<div class="item ${e.done ? "done" : ""}"><div class="body" data-entry="${e.id}"><div class="t">${k.icon} <b>${esc(c ? c.name : "")}</b> ${k.label}：${esc(e.title)}</div><div><span class="chip">${esc(e.day || "")}</span>${(e.students || []).map(s => `<span class="chip stu">${esc(s)}</span>`).join("")}</div></div></div>`;
+        }).join("")}</div>`;
+      }
+    }
+    if (scope === "all" || scope === "students") {
+      const ss = Object.values(D.students).filter(s => match(s.name) || match(s.cls) || match(s.note)).slice(0, 30);
+      if (ss.length) {
+        total += ss.length;
+        html += `<h2 class="sec">🧑‍🎓 學生 <span class="n">${ss.length}</span></h2><div class="card">${ss.map(s =>
+          `<div class="item"><div class="body" data-student="${s.id}"><div class="t"><b>${esc(s.name)}</b> <span class="mini">${esc(s.cls || "")}${s.seat ? " " + s.seat + "號" : ""}</span></div>${s.note ? `<div class="mini">${esc(s.note)}</div>` : ""}</div></div>`
+        ).join("")}</div>`;
+      }
+    }
+    if (scope === "all" || scope === "sessions") {
+      const ws = sessions().filter(x => {
+        const st = D.students[x.studentId];
+        return match(x.summary) || match(x.note) || match(x.nextAction) || match(x.topic) || match(st && st.name) || match(st && st.cls);
+      }).sort((a, b) => (b.day || "").localeCompare(a.day || "")).slice(0, 30);
+      if (ws.length) {
+        total += ws.length;
+        html += `<h2 class="sec">📝 晤談紀錄 <span class="n">${ws.length}</span></h2><div class="card">${ws.map(x => {
+          const st = D.students[x.studentId];
+          return `<div class="item"><div class="body" data-student="${x.studentId}"><div class="t"><b>${esc(st ? st.name : "未知學生")}</b>・${esc(x.day || "")}</div><div class="mini">${esc((x.summary || x.topic || x.note || "").slice(0, 80))}</div></div></div>`;
+        }).join("")}</div>`;
+      }
+    }
+    box.innerHTML = total ? html : `<div class="hint" style="text-align:center;padding:20px 0">找不到包含「<b>${esc(q)}</b>」的資料～</div>`;
+  };
+
+  $("#srIn").addEventListener("input", run);
+  $("#srScope").onclick = e => {
+    const b = e.target.closest("[data-sc]"); if (!b) return;
+    scope = b.dataset.sc;
+    $("#srScope").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+    run();
+  };
+  run();
+  setTimeout(() => { const el = $("#srIn"); if (el) el.focus(); }, 60);
 }
 
 /* ========== 一鍵加入手機行事曆（.ics 提醒） ========== */
@@ -2730,7 +3161,15 @@ function archiveCenter(defaultKind="all"){
 function archiveButton(parent,label,fn){if(!parent)return;const b=document.createElement("button");b.type="button";b.className="btn ghost";b.style.cssText="width:100%;margin:8px 0";b.textContent=label;b.onclick=fn;parent.append(b);}
 function wireArchive(){
  const tabs=[["tab-today","tasks"],["tab-overview","tasks"],["tab-classes","entries"],["tab-students","sessions"],["tab-review","week"]];
- for(const [id,k] of tabs){const p=document.getElementById(id);if(p&&!p.querySelector(".archive-launch")){const b=document.createElement("button");b.type="button";b.className="btn ghost archive-launch";b.style.cssText="width:100%;margin:6px 0 10px";b.textContent="📁 複製／匯出紀錄";b.onclick=()=>archiveCenter(k);p.prepend(b);}}
+ for(const [id,k] of tabs){
+  const p=document.getElementById(id);
+  if(p&&!p.querySelector(".archive-launch")){
+   const row=document.createElement("div");row.className="top-bar-tools archive-launch";
+   const sb=document.createElement("button");sb.type="button";sb.className="btn ghost";sb.textContent="🔍 搜尋全部";sb.onclick=openSearchSheet;
+   const ab=document.createElement("button");ab.type="button";ab.className="btn ghost";ab.textContent="📁 複製／匯出";ab.onclick=()=>archiveCenter(k);
+   row.append(sb,ab);p.prepend(row);
+  }
+ }
 }
 function wireArchiveSheet(){
  const p=$("#sheet");if(!p||!p.children.length||p.querySelector(".archive-local"))return;
