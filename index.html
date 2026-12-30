@@ -3363,11 +3363,10 @@ function openCalendarAddSheet(events) {
   if (!events || !events.length) { toast("沒有可加入行事曆的項目", "cozy"); return; }
   const icsText = buildICS(events);
   const icsDataUrl = "data:text/calendar;charset=utf-8," + encodeURIComponent(icsText);
-  const asciiName = `voicetodo_${todayKey()}.ics`;
   const single = events.length === 1;
   const gcalBlock = single
-    ? `<a class="btn" style="display:block;text-align:center;text-decoration:none;width:100%" href="${esc(googleCalURL(events[0]))}" target="_blank" rel="noopener">📆 直接加入 Google 日曆（最穩・免下載）</a>`
-    : `<div class="card" style="margin:8px 0"><div style="font-weight:700;font-size:14px;margin-bottom:6px">📆 逐筆加入 Google 日曆（免下載）</div>${events.map(ev => {
+    ? `<a class="btn" style="display:block;text-align:center;text-decoration:none;width:100%" href="${esc(googleCalURL(events[0]))}" target="_blank" rel="noopener">📆 加到 Google 日曆</a>`
+    : `<div class="card" style="margin:8px 0"><div style="font-weight:700;font-size:14px;margin-bottom:6px">📆 加到 Google 日曆</div>${events.map(ev => {
         const { startD } = eventRange(ev);
         const when = `${startD.getMonth() + 1}/${startD.getDate()} ${pad(startD.getHours())}:${pad(startD.getMinutes())}`;
         return `<div class="item"><div class="body"><div class="t">${esc(ev.summary)}</div><div class="mini">${esc(when)}</div></div><a class="btn small" style="text-decoration:none" href="${esc(googleCalURL(ev))}" target="_blank" rel="noopener">加入</a></div>`;
@@ -3378,22 +3377,12 @@ function openCalendarAddSheet(events) {
     return `・${startD.getMonth() + 1}/${startD.getDate()} ${pad(startD.getHours())}:${pad(startD.getMinutes())} ${esc(ev.summary)}`;
   }).join("<br>") + (events.length > 4 ? `<br>…共 ${events.length} 筆` : "");
 
-  openSheet(`<h3>📅 加入手機行事曆 <button class="iconbtn" id="x">✕</button></h3>
+  openSheet(`<h3>📅 加入我的行事曆 <button class="iconbtn" id="x">✕</button></h3>
     <div class="card" style="margin-top:0"><div class="hint">${previewHtml}</div></div>
     ${gcalBlock}
-    <a class="btn ghost" style="display:block;text-align:center;text-decoration:none;width:100%;margin-top:8px" id="icsDirect" href="${icsDataUrl}" target="_blank">🍎 直接加入 Apple／iPhone 行事曆（${events.length} 筆）</a>
-    <button type="button" class="btn ghost" style="width:100%;margin-top:8px" id="icsDl">📥 下載 .ics 行事曆檔（點開啟即可匯入）</button>
-    <div class="hint" style="margin-top:10px;line-height:1.6">
-      💡 <b>加入小技巧</b>：<br>
-      • 用 <b>Google 日曆</b>（iPhone／Android 皆通）：直接點「📆 加入 Google 日曆」按儲存最快！<br>
-      • 用 <b>iPhone 內建蘋果行事曆</b>：在 Safari 點「🍎」會直接跳出「加入行程」；若從「主畫面圖示」打開沒反應，請改點「📥 下載 .ics 檔」→ 到 iPhone「檔案」App 點開該檔就能一次加入！
-    </div>`);
+    <a class="btn ghost" style="display:block;text-align:center;text-decoration:none;width:100%;margin-top:10px" id="icsDirect" href="${icsDataUrl}">🍎 加到 iPhone 內建行事曆（${events.length} 筆）</a>
+    <div class="hint" style="margin-top:10px">點上面任一顆就能直接打開行事曆按「加入／儲存」（若在主畫面點 🍎 沒反應，改用 Safari 開網頁或點 Google 日曆即可）。</div>`);
   $("#x").onclick = closeSheet;
-  $("#icsDl").onclick = () => {
-    const file = new File([icsText], asciiName, { type: "text/calendar;charset=utf-8" });
-    saveArchiveFile(file);
-    toast("已下載 .ics 檔，點一下檔案就能匯入行事曆 📅", "proud");
-  };
 }
 function exportTasksToICS(list) {
   const events = list.map(t => {
