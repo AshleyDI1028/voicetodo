@@ -3284,7 +3284,7 @@ function openSearchSheet() {
   setTimeout(() => { const el = $("#srIn"); if (el) el.focus(); }, 60);
 }
 
-/* ========== 一鍵加入手機行事曆（.ics 提醒） ========== */
+/* ========== 一鍵加入手機行事曆（Google 日曆 ＋ Apple 行事曆 .ics） ========== */
 function icsEsc(s) {
   return String(s ?? "").replace(/\\/g, "\\\\").replace(/\r?\n/g, "\\n").replace(/,/g, "\\,").replace(/;/g, "\\;");
 }
@@ -3298,6 +3298,27 @@ function defaultMorningMin() {
   const t = (S().times && S().times[0]) || "07:30";
   return toMin(t) ?? 480;
 }
+function eventRange(ev) {
+  const dayStr = ev.day || todayKey();
+  const [y, m, d] = dayStr.split("-").map(Number);
+  const hasTime = ev.time != null;
+  const startMin = hasTime ? ev.time : defaultMorningMin();
+  const startD = new Date(y, m - 1, d, 0, startMin);
+  const endD = new Date(y, m - 1, d, 0, startMin + 30);
+  return { startD, endD, hasTime, dayStr };
+}
+function googleCalURL(ev) {
+  const { startD, endD } = eventRange(ev);
+  const dates = icsLocalStamp(startD) + "/" + icsLocalStamp(endD);
+  const p = new URLSearchParams({
+    action: "TEMPLATE",
+    text: ev.summary || "語音待辦",
+    dates,
+    ctz: "Asia/Taipei",
+    details: ev.description || ""
+  });
+  return "https://calendar.google.com/calendar/render?" + p.toString();
+}
 function buildICS(events) {
   const nowUtc = icsUtcStamp(new Date());
   const lines = [
@@ -3305,21 +3326,25 @@ function buildICS(events) {
     "VERSION:2.0",
     "PRODID:-//VoiceTodo//Calendar Reminder//ZH",
     "CALSCALE:GREGORIAN",
-    "METHOD:PUBLISH"
+    "METHOD:PUBLISH",
+    "BEGIN:VTIMEZONE",
+    "TZID:Asia/Taipei",
+    "BEGIN:STANDARD",
+    "DTSTART:19700101T000000",
+    "TZOFFSETFROM:+0800",
+    "TZOFFSETTO:+0800",
+    "TZNAME:CST",
+    "END:STANDARD",
+    "END:VTIMEZONE"
   ];
   for (const ev of events) {
-    const dayStr = ev.day || todayKey();
-    const [y, m, d] = dayStr.split("-").map(Number);
-    const hasTime = ev.time != null;
-    const startMin = hasTime ? ev.time : defaultMorningMin();
-    const startD = new Date(y, m - 1, d, 0, startMin);
-    const endD = new Date(y, m - 1, d, 0, startMin + 30);
+    const { startD, endD, hasTime } = eventRange(ev);
     const alarms = hasTime ? ["-PT10M", "PT0S"] : ["PT0S"];
     lines.push("BEGIN:VEVENT");
     lines.push("UID:" + icsEsc((ev.id || uid()) + "@voicetodo.ashleydi1028"));
     lines.push("DTSTAMP:" + nowUtc);
-    lines.push("DTSTART:" + icsLocalStamp(startD));
-    lines.push("DTEND:" + icsLocalStamp(endD));
+    lines.push("DTSTART;TZID=Asia/Taipei:" + icsLocalStamp(startD));
+    lines.push("DTEND;TZID=Asia/Taipei:" + icsLocalStamp(endD));
     lines.push("SUMMARY:" + icsEsc(ev.summary));
     if (ev.description) lines.push("DESCRIPTION:" + icsEsc(ev.description));
     for (const tr of alarms) {
@@ -3334,23 +3359,43 @@ function buildICS(events) {
   lines.push("END:VCALENDAR");
   return lines.join("\r\n") + "\r\n";
 }
-function deliverICS(icsText, rawName, count) {
-  const safeName = String(rawName || "語音待辦提醒.ics").replace(/[\\/:*?"<>|]/g, "_");
-  const name = safeName.endsWith(".ics") ? safeName : safeName + ".ics";
-  const file = new File([icsText], name, { type: "text/calendar;charset=utf-8" });
-  const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-  const isStandalone = (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || window.navigator.standalone === true;
-  if (isIOS && isStandalone && navigator.canShare && navigator.canShare({ files: [file] })) {
-    navigator.share({ files: [file], title: "加入行事曆提醒" }).catch(e => {
-      if (e && e.name !== "AbortError") saveArchiveFile(file);
-    });
-    toast(`已產生 ${count} 筆行事曆提醒，在分享選單點「行事曆」即可加入 📅`, "proud");
-    return;
-  }
-  saveArchiveFile(file);
-  toast(`已產生 ${count} 筆行事曆提醒，點開啟就能加入手機行事曆 📅`, "proud");
+function openCalendarAddSheet(events) {
+  if (!events || !events.length) { toast("沒有可加入行事曆的項目", "cozy"); return; }
+  const icsText = buildICS(events);
+  const icsDataUrl = "data:text/calendar;charset=utf-8," + encodeURIComponent(icsText);
+  const asciiName = `voicetodo_${todayKey()}.ics`;
+  const single = events.length === 1;
+  const gcalBlock = single
+    ? `<a class="btn" style="display:block;text-align:center;text-decoration:none;width:100%" href="${esc(googleCalURL(events[0]))}" target="_blank" rel="noopener">📆 直接加入 Google 日曆（最穩・免下載）</a>`
+    : `<div class="card" style="margin:8px 0"><div style="font-weight:700;font-size:14px;margin-bottom:6px">📆 逐筆加入 Google 日曆（免下載）</div>${events.map(ev => {
+        const { startD } = eventRange(ev);
+        const when = `${startD.getMonth() + 1}/${startD.getDate()} ${pad(startD.getHours())}:${pad(startD.getMinutes())}`;
+        return `<div class="item"><div class="body"><div class="t">${esc(ev.summary)}</div><div class="mini">${esc(when)}</div></div><a class="btn small" style="text-decoration:none" href="${esc(googleCalURL(ev))}" target="_blank" rel="noopener">加入</a></div>`;
+      }).join("")}</div>`;
+
+  const previewHtml = events.slice(0, 4).map(ev => {
+    const { startD } = eventRange(ev);
+    return `・${startD.getMonth() + 1}/${startD.getDate()} ${pad(startD.getHours())}:${pad(startD.getMinutes())} ${esc(ev.summary)}`;
+  }).join("<br>") + (events.length > 4 ? `<br>…共 ${events.length} 筆` : "");
+
+  openSheet(`<h3>📅 加入手機行事曆 <button class="iconbtn" id="x">✕</button></h3>
+    <div class="card" style="margin-top:0"><div class="hint">${previewHtml}</div></div>
+    ${gcalBlock}
+    <a class="btn ghost" style="display:block;text-align:center;text-decoration:none;width:100%;margin-top:8px" id="icsDirect" href="${icsDataUrl}" target="_blank">🍎 直接加入 Apple／iPhone 行事曆（${events.length} 筆）</a>
+    <button type="button" class="btn ghost" style="width:100%;margin-top:8px" id="icsDl">📥 下載 .ics 行事曆檔（點開啟即可匯入）</button>
+    <div class="hint" style="margin-top:10px;line-height:1.6">
+      💡 <b>加入小技巧</b>：<br>
+      • 用 <b>Google 日曆</b>（iPhone／Android 皆通）：直接點「📆 加入 Google 日曆」按儲存最快！<br>
+      • 用 <b>iPhone 內建蘋果行事曆</b>：在 Safari 點「🍎」會直接跳出「加入行程」；若從「主畫面圖示」打開沒反應，請改點「📥 下載 .ics 檔」→ 到 iPhone「檔案」App 點開該檔就能一次加入！
+    </div>`);
+  $("#x").onclick = closeSheet;
+  $("#icsDl").onclick = () => {
+    const file = new File([icsText], asciiName, { type: "text/calendar;charset=utf-8" });
+    saveArchiveFile(file);
+    toast("已下載 .ics 檔，點一下檔案就能匯入行事曆 📅", "proud");
+  };
 }
-function exportTasksToICS(list, filename) {
+function exportTasksToICS(list) {
   const events = list.map(t => {
     const desc = [
       t.student ? "學生：" + t.student : "",
@@ -3367,7 +3412,7 @@ function exportTasksToICS(list, filename) {
       description: desc
     };
   });
-  deliverICS(buildICS(events), filename, events.length);
+  openCalendarAddSheet(events);
 }
 function exportEntryToICS(e) {
   const cls = D.classes[e.classId] ? D.classes[e.classId].name + " " : "";
@@ -3384,7 +3429,7 @@ function exportEntryToICS(e) {
     summary: `🐾 ${cls}${label}：${e.title}`,
     description: desc
   };
-  deliverICS(buildICS([ev]), `${cls}${e.title}_提醒.ics`, 1);
+  openCalendarAddSheet([ev]);
 }
 
 /* ========== 本機紀錄匯出中心 ========== */
