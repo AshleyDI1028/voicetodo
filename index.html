@@ -18,8 +18,16 @@
   --brown:#5B3A1E; --muted:#9A7B60; --line:#EEDFCB; --red:#D9443A; --purple:#8A5CC7; --blue:#3B7FD0; --green:#4E9A5B;
 }
 @media (prefers-color-scheme: dark){
-  :root{ --cream:#1F1914; --card:#2B231C; --warm:#3A2F25; --brown:#F3E4D2; --muted:#B79C82; --line:#43372B; --accent-soft:#4A3220; }
+  :root:not([data-theme="light"]){ --cream:#1F1914; --card:#2B231C; --warm:#3A2F25; --brown:#F3E4D2; --muted:#B79C82; --line:#43372B; --accent-soft:#4A3220; }
 }
+html[data-theme="dark"]{ --cream:#1F1914; --card:#2B231C; --warm:#3A2F25; --brown:#F3E4D2; --muted:#B79C82; --line:#43372B; --accent-soft:#4A3220; }
+html[data-theme="dark"] .chip.dl, html[data-theme="dark"] .scan-dup{background:#4A2522}
+html[data-theme="dark"] .chip.rep, html[data-theme="dark"] .cloud-pill.ok{background:#25362A}
+html[data-theme="dark"] .chip.stu{background:#352A47}
+html[data-theme="dark"] .banner{background:#3E3020}
+html[data-font="large"], html[data-font="large"] body{font-size:18px}
+html[data-font="large"] .hint, html[data-font="large"] .mini{font-size:14px}
+html[data-font="large"] .chip{font-size:13px}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--cream);color:var(--brown);font-family:-apple-system,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;font-size:16px}
 body{padding-bottom:calc(76px + env(safe-area-inset-bottom))}
@@ -183,6 +191,11 @@ section.tab.on{display:block}
 .badge .bi{font-size:22px;flex:none}
 .badge .bt{font-size:13px;font-weight:700;line-height:1.2}
 .badge .bs{font-size:11px;color:var(--muted);margin-top:2px}
+.pinbtn{flex:none;width:30px;height:32px;border-radius:10px;display:grid;place-items:center;font-size:16px;margin-top:-2px;opacity:.55}
+.pinbtn.on{opacity:1;color:#E5A100}
+.item.pin{border-left:3px solid var(--accent);padding-left:8px;border-radius:6px}
+.thumb-strip{display:flex;gap:6px;overflow-x:auto;padding:4px 0;margin:6px 0}
+.thumb-strip img{height:110px;border-radius:10px;background:var(--warm);object-fit:contain;flex:none}
 a{color:var(--accent)}
 </style>
 </head>
@@ -1345,10 +1358,11 @@ function render() {
   ({ today: renderToday, overview: renderOverview, classes: renderClasses, students: renderStudents, review: renderReview })[tab]();
 }
 const tasks = () => Object.values(D.tasks);
-const byTime = (a, b) => (a.time ?? 9999) - (b.time ?? 9999) || (a.createdAt || 0) - (b.createdAt || 0);
+const byTime = (a, b) => (!!b.pinned - !!a.pinned) || (a.time ?? 9999) - (b.time ?? 9999) || (a.createdAt || 0) - (b.createdAt || 0);
 
 function taskRow(t, opts = {}) {
   const chips = [];
+  if (t.pinned && !t.done) chips.push(`<span class="chip time">⭐ 重要</span>`);
   if (opts.showDay) chips.push(`<span class="chip">${esc(dayLabel(t.day))}</span>`);
   if (t.time != null) chips.push(`<span class="chip time">${fmtTime(t.time)}</span>`);
   if (t.deadline) chips.push(`<span class="chip dl">截止</span>`);
@@ -1356,10 +1370,10 @@ function taskRow(t, opts = {}) {
   if (t.student) chips.push(`<span class="chip stu">${esc(t.student)}</span>`);
   for (const g of t.tags || []) chips.push(`<span class="chip">${esc(g)}</span>`);
   const over = !t.done && t.day < todayKey();
-  return `<div class="item ${t.done ? "done" : ""} ${over ? "over" : ""}">
+  return `<div class="item ${t.done ? "done" : ""} ${over ? "over" : ""} ${t.pinned && !t.done ? "pin" : ""}">
     <button class="check ${t.done ? "on" : ""}" data-toggle="${t.id}" aria-label="完成">${t.done ? "✓" : ""}</button>
     <div class="body" data-edit="${t.id}"><div class="t">${esc(t.title)}</div><div>${chips.join("")}</div></div>
-    ${!t.done ? `<button type="button" class="calbtn" data-caltask="${t.id}" aria-label="加到行事曆提醒" title="加到行事曆提醒">📅</button>` : ""}
+    ${!t.done ? `<button type="button" class="pinbtn ${t.pinned ? "on" : ""}" data-pintask="${t.id}" aria-label="釘選重要" title="釘選重要">${t.pinned ? "⭐" : "☆"}</button><button type="button" class="calbtn" data-caltask="${t.id}" aria-label="加到行事曆提醒" title="加到行事曆提醒">📅</button>` : ""}
   </div>`;
 }
 function emptyBox(image, text) { return `<div class="empty"><img src="${img(image)}" alt="">${esc(text)}</div>`; }
@@ -1572,7 +1586,7 @@ function renderClasses() {
       const when = e.day ? `<span class="mini" style="${e.day < tk ? "color:var(--red)" : ""}">${esc(dayLabel(e.day))}${e.day < tk ? " 已過" : ""}</span>` : "";
       return `<div class="e"><div class="tt" data-entry="${e.id}">${esc(e.title)} ${when}
         ${left.length ? `<div>${left.map(s => `<span class="chip stu tap ${(e.doneStudents || []).includes(s) ? "off" : ""}" data-stu="${e.id}" data-name="${esc(s)}">${esc(s)}</span>`).join("")}</div>` : ""}</div>
-        <button class="okbtn" data-entrydone="${e.id}">完成</button></div>`;
+        <button class="okbtn" data-entrydone="${e.id}">${left.length ? "全已交" : "完成"}</button></div>`;
     };
     const block = (kind) => { const l = sec(kind); return `<div class="row"><div class="k" style="color:${KIND[kind].color}">${KIND[kind].icon} ${KIND[kind].label}</div><div class="v">${l.length ? l.map(entryLine).join("") : `<span class="mini">—</span>`}</div></div>`; };
     h += `<div class="card classcard" style="border-left-color:${c.color || "var(--accent)"}">
@@ -2127,8 +2141,22 @@ function openSettings() {
     : cloudState === "local"
     ? `📱 目前為離線本機模式（空間：<b>${esc(profileLabel(profileId))}</b>）。建議定期按「複製備份」貼到備忘錄存著。`
     : "☁️ 雲端連線中…";
+  const curTheme = getThemePref(), curFont = getFontPref();
   openSheet(`<h3>設定 <button class="iconbtn" id="x">✕</button></h3>
     <div class="field"><label>怎麼稱呼你</label><input id="sName" value="${esc(s.name)}"></div>
+    <div class="field"><label>外觀深淺（這台裝置）</label>
+      <div class="seg" id="sThemeSeg">
+        <button type="button" data-th="auto" class="${curTheme === "auto" ? "on" : ""}">🔄 跟隨手機</button>
+        <button type="button" data-th="light" class="${curTheme === "light" ? "on" : ""}">☀️ 淺色</button>
+        <button type="button" data-th="dark" class="${curTheme === "dark" ? "on" : ""}">🌙 深色</button>
+      </div>
+    </div>
+    <div class="field"><label>字體大小（這台裝置）</label>
+      <div class="seg" id="sFontSeg">
+        <button type="button" data-fn="normal" class="${curFont !== "large" ? "on" : ""}">標準字體</button>
+        <button type="button" data-fn="large" class="${curFont === "large" ? "on" : ""}">🔍 大字護眼</button>
+      </div>
+    </div>
     <div class="field"><label>咪咪圖片風格</label><div class="styles">
       <button data-style="q" class="${s.style === "q" ? "on" : ""}"><img src="${IMGS.morning}" alt="">Q 版</button>
       <button data-style="real" class="${s.style === "real" ? "on" : ""}"><img src="${IMGS.morning_r}" alt="">寫實</button></div></div>
@@ -2155,6 +2183,16 @@ function openSettings() {
       <button class="btn ghost" style="width:100%;margin-top:8px" id="bClean">清掉 30 天前已完成的事</button></div>
     <button class="btn" style="width:100%;margin-top:14px" id="sSave">儲存設定</button>`);
   $("#x").onclick = closeSheet;
+  $("#sThemeSeg").onclick = e => {
+    const b = e.target.closest("[data-th]"); if (!b) return;
+    applyDisplayPrefs(b.dataset.th, null);
+    $("#sThemeSeg").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+  };
+  $("#sFontSeg").onclick = e => {
+    const b = e.target.closest("[data-fn]"); if (!b) return;
+    applyDisplayPrefs(null, b.dataset.fn);
+    $("#sFontSeg").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+  };
   let style = s.style;
   document.querySelectorAll("[data-style]").forEach(b => b.onclick = () => { style = b.dataset.style; document.querySelectorAll("[data-style]").forEach(x => x.classList.toggle("on", x === b)); });
   document.querySelectorAll("[data-delrule]").forEach(b => b.onclick = async () => {
@@ -2355,10 +2393,17 @@ $("#profSwitch").onclick = e => {
 };
 $("#tabs").onclick = e => { const b = e.target.closest("button"); if (b) setTab(b.dataset.tab); };
 document.addEventListener("click", e => {
-  const el = e.target.closest("[data-toggle],[data-edit],[data-caltask],[data-calday],[data-qchip],[data-entry],[data-entrydone],[data-stu],[data-selclass],[data-classlog],[data-classedit],[data-student],[data-act],[data-missing],[data-session],[data-handin],[data-quickin]");
+  const el = e.target.closest("[data-toggle],[data-edit],[data-pintask],[data-caltask],[data-calday],[data-qchip],[data-entry],[data-entrydone],[data-stu],[data-selclass],[data-classlog],[data-classedit],[data-student],[data-act],[data-missing],[data-session],[data-handin],[data-quickin]");
   if (!el) return;
   const d = el.dataset;
   if (d.toggle) toggleTask(d.toggle);
+  else if (d.pintask) {
+    e.stopPropagation();
+    const t = D.tasks[d.pintask]; if (!t) return;
+    const pinned = !t.pinned;
+    put("tasks", Object.assign({}, t, { pinned }));
+    toast(pinned ? "已釘選到最上方 ⭐" : "已取消釘選", "proud");
+  }
   else if (d.qchip) {
     const inp = $("#taskInput");
     if (inp) {
@@ -2384,7 +2429,14 @@ document.addEventListener("click", e => {
     if (allDone) toast("這項全部收齊了！", pick(FINISHED));
   }
   else if (d.edit) openTask(d.edit);
-  else if (d.entrydone) { const en = D.entries[d.entrydone]; if (en) { put("entries", Object.assign({}, en, { done: true, doneAt: Date.now() })); toast(pick(CHEER_TEXT)); } }
+  else if (d.entrydone) {
+    const en = D.entries[d.entrydone];
+    if (en) {
+      const allStu = [...(en.students || [])];
+      put("entries", Object.assign({}, en, { doneStudents: allStu, done: true, doneAt: Date.now() }));
+      toast(allStu.length ? "全班全部收齊了！🎉" : pick(CHEER_TEXT), pick(FINISHED));
+    }
+  }
   else if (d.entry) openEntry(d.entry);
   else if (d.selclass) { selClass = d.selclass; renderClasses(); }
   else if (d.classlog) openClassLog(d.classlog);
@@ -2772,10 +2824,10 @@ function openPhotoScanSheet(defaultTarget = "calendar") {
     <div class="hint" id="pDesc" style="margin-bottom:10px"></div>
     <div class="two">
       <button type="button" class="btn" id="pCam">📷 拍照掃描</button>
-      <button type="button" class="btn ghost" id="pAlb">🖼️ 從相簿選照片</button>
+      <button type="button" class="btn ghost" id="pAlb">🖼️ 選照片（可多張）</button>
     </div>
     <input type="file" id="pCamIn" accept="image/*" capture="environment" style="display:none">
-    <input type="file" id="pAlbIn" accept="image/*" style="display:none">
+    <input type="file" id="pAlbIn" accept="image/*" multiple style="display:none">
     <div id="pArea" style="margin-top:10px"></div>
     <div style="text-align:right;margin-top:10px"><button type="button" class="mini" id="pChKey" style="text-decoration:underline">更換／清除 Gemini 金鑰</button></div>`);
   $("#x").onclick = closeSheet;
@@ -2808,65 +2860,93 @@ function openPhotoScanSheet(defaultTarget = "calendar") {
     } else openPhotoScanSheet(scanTarget);
   };
 
-  const handleFile = async file => {
-    if (!file) return;
+  const handleFiles = async fileList => {
+    const files = [...(fileList || [])].filter(Boolean).slice(0, 4);
+    if (!files.length) return;
     const area = $("#pArea");
-    const modeLabel = aiSmartMode ? "超聰明模式（3.8 Flash，約 5～15 秒）" : "快速模式（3.5 Lite，約 2～6 秒）";
-    area.innerHTML = `<div class="card" style="text-align:center"><div style="font-weight:700">🐱 咪咪正在努力閱讀照片…</div><div class="hint" style="margin-top:4px">${modeLabel}</div></div>`;
+    const modeLabel = aiSmartMode ? "超聰明模式（3.8 Flash）" : "快速模式（3.5 Lite）";
+    const thumbs = [];
+    const allItems = [];
+    const allEntries = [];
+    let lastModel = "";
     try {
-      const { dataUrl, base64, mimeType } = await compressPhotoToBase64(file);
-      area.innerHTML = `<img class="scan-thumb" src="${dataUrl}" alt="照片預覽"><div class="card" style="text-align:center"><div style="font-weight:700">🐱 正在辨識手寫內容…</div><div class="hint" style="margin-top:4px">${modeLabel}</div></div>`;
+      for (let i = 0; i < files.length; i++) {
+        const stepTxt = files.length > 1 ? `第 ${i + 1} / ${files.length} 張` : "照片";
+        area.innerHTML = `${thumbs.length ? `<div class="thumb-strip">${thumbs.map(u => `<img src="${u}" alt="">`).join("")}</div>` : ""}<div class="card" style="text-align:center"><div style="font-weight:700">🐱 咪咪正在辨識${stepTxt}…</div><div class="hint" style="margin-top:4px">${modeLabel}</div></div>`;
+        const { dataUrl, base64, mimeType } = await compressPhotoToBase64(files[i]);
+        thumbs.push(dataUrl);
+        area.innerHTML = `<div class="thumb-strip">${thumbs.map(u => `<img src="${u}" alt="">`).join("")}</div><div class="card" style="text-align:center"><div style="font-weight:700">🐱 正在讀取${stepTxt}手寫內容…</div><div class="hint" style="margin-top:4px">${modeLabel}</div></div>`;
+        if (scanTarget === "class") {
+          const res = await analyzeClassPhoto(base64, mimeType, aiSmartMode);
+          lastModel = res._model || lastModel;
+          allEntries.push(...(res.entries || []));
+        } else {
+          const res = await analyzeCalendarPhoto(base64, mimeType, aiSmartMode);
+          lastModel = res._model || lastModel;
+          allItems.push(...(res.items || []));
+        }
+      }
+      const thumbArg = thumbs.length > 1 ? thumbs : (thumbs[0] || "");
       if (scanTarget === "class") {
-        const res = await analyzeClassPhoto(base64, mimeType, aiSmartMode);
-        if (!res.entries.length) {
-          area.innerHTML = `<img class="scan-thumb" src="${dataUrl}" alt=""><div class="banner">這張照片裡沒有辨識到缺交或班級項目，可以換個角度再拍一張！</div>`;
+        if (!allEntries.length) {
+          area.innerHTML = `<div class="thumb-strip">${thumbs.map(u => `<img src="${u}" alt="">`).join("")}</div><div class="banner">照片裡沒有辨識到缺交或班級項目，可以換個角度再拍一張！</div>`;
           return;
         }
-        renderClassScanReview(dataUrl, `${res.notes || `辨識到 ${res.entries.length} 筆班級紀錄`}（${res._model}）`, res.entries);
+        renderClassScanReview(thumbArg, `從 ${files.length} 張照片辨識到 ${allEntries.length} 筆班級紀錄（${lastModel}）`, allEntries);
       } else {
-        const res = await analyzeCalendarPhoto(base64, mimeType, aiSmartMode);
-        if (!res.items.length) {
-          area.innerHTML = `<img class="scan-thumb" src="${dataUrl}" alt=""><div class="banner">這張照片裡沒有辨識到行事曆或待辦事項，可以換亮一點的角度再拍一張試試！</div>`;
+        if (!allItems.length) {
+          area.innerHTML = `<div class="thumb-strip">${thumbs.map(u => `<img src="${u}" alt="">`).join("")}</div><div class="banner">照片裡沒有辨識到行事曆或待辦事項，可以換亮一點的角度再拍一張試試！</div>`;
           return;
         }
-        renderScanReview(dataUrl, `${res.notes || `辨識到 ${res.items.length} 筆事項`}（${res._model}）`, res.items);
+        renderScanReview(thumbArg, `從 ${files.length} 張照片辨識到 ${allItems.length} 筆事項（${lastModel}）`, allItems);
       }
     } catch (e) {
       area.innerHTML = `<div class="auth-err">辨識失敗：${esc(e && e.message ? e.message : "請再試一次")}</div>`;
     }
   };
-  $("#pCamIn").onchange = e => { handleFile(e.target.files[0]); e.target.value = ""; };
-  $("#pAlbIn").onchange = e => { handleFile(e.target.files[0]); e.target.value = ""; };
+  $("#pCamIn").onchange = e => { handleFiles(e.target.files); e.target.value = ""; };
+  $("#pAlbIn").onchange = e => { handleFiles(e.target.files); e.target.value = ""; };
+}
+
+function thumbHTML(thumbUrl) {
+  if (!thumbUrl) return "";
+  if (Array.isArray(thumbUrl)) return `<div class="thumb-strip">${thumbUrl.map(u => `<img src="${u}" alt="照片預覽">`).join("")}</div>`;
+  return `<img class="scan-thumb" src="${thumbUrl}" alt="照片預覽">`;
 }
 
 function renderScanReview(thumbUrl, summaryNote, items, onDone) {
   const area = $("#pArea");
   if (!area) return;
   let dupCount = 0;
+  const seenInBatch = new Set();
   const rows = items.map((it, idx) => {
     const day = /^\d{4}-\d{2}-\d{2}$/.test(it.day || "") ? it.day : todayKey();
     const time = /^\d{2}:\d{2}$/.test(it.time || "") ? it.time : "";
     const dup = findSimilarTask(day, it.title);
-    if (dup) dupCount++;
+    const batchKey = day + "|" + normTitle(it.title);
+    const batchDup = !dup && normTitle(it.title) && seenInBatch.has(batchKey);
+    if (normTitle(it.title)) seenInBatch.add(batchKey);
+    const isDup = !!(dup || batchDup);
+    if (isDup) dupCount++;
     return `<div class="scan-card" data-sidx="${idx}">
       <div class="scan-row">
-        <input type="checkbox" class="sc-chk" ${dup ? "" : "checked"}>
+        <input type="checkbox" class="sc-chk" ${isDup ? "" : "checked"}>
         <input type="text" class="sc-title" value="${esc(it.title || "")}" placeholder="待辦內容">
       </div>
       <div class="scan-meta">
         <input type="date" class="sc-day" value="${esc(day)}">
         <input type="time" class="sc-time" value="${esc(time)}">
       </div>
-      ${dup ? `<div class="scan-dup">⚠️ 當天待辦已有類似項目「${esc(dup.title)}」（已自動取消勾選）</div>` : ""}
+      ${dup ? `<div class="scan-dup">⚠️ 當天待辦已有類似項目「${esc(dup.title)}」（已自動取消勾選）</div>` : batchDup ? `<div class="scan-dup">⚠️ 多張照片裡有重複這筆（已自動取消勾選）</div>` : ""}
       ${it.note ? `<div class="mini" style="margin-top:4px">備註：${esc(it.note)}</div>` : ""}
     </div>`;
   }).join("");
 
-  area.innerHTML = `${thumbUrl ? `<img class="scan-thumb" src="${thumbUrl}" alt="照片預覽">` : ""}
+  area.innerHTML = `${thumbHTML(thumbUrl)}
     <div class="banner">✨ ${esc(summaryNote)}${dupCount ? `（偵測到 ${dupCount} 筆可能重複，已自動取消勾選）` : ""}</div>
     <div id="scList">${rows}</div>
     <button type="button" class="btn" style="width:100%;margin-top:10px" id="scAdd">✅ 加入勾選的待辦（存入 ${esc(profileLabel(profileId))}）</button>
-    <button type="button" class="btn ghost" style="width:100%;margin-top:8px" id="scAddCal">📅 加入待辦＋同步加到 iPhone 行事曆</button>`;
+    <button type="button" class="btn ghost" style="width:100%;margin-top:8px" id="scAddCal">📅 加入待辦＋加到我的行事曆</button>`;
 
   const collectSelected = () => {
     const out = [];
@@ -2948,7 +3028,7 @@ function renderClassScanReview(thumbUrl, summaryNote, entries) {
     </div>`;
   }).join("");
 
-  area.innerHTML = `<img class="scan-thumb" src="${thumbUrl}" alt="照片預覽">
+  area.innerHTML = `${thumbHTML(thumbUrl)}
     <div class="banner">📋 ${esc(summaryNote)}（確認班級與名單後即可一鍵存入班級紀錄）</div>
     <div id="csList">${rows}</div>
     <button type="button" class="btn" style="width:100%;margin-top:10px" id="csAdd">✅ 加入勾選的班級紀錄</button>`;
@@ -3361,12 +3441,24 @@ function buildICS(events) {
 }
 function openCalendarAddSheet(events) {
   if (!events || !events.length) { toast("沒有可加入行事曆的項目", "cozy"); return; }
+  const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const isStandalone = (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || window.navigator.standalone === true;
+  const hideAppleBtn = isIOS && isStandalone;
+
+  // 在 iPhone 主畫面點單筆待辦：直接跳進 Google 日曆，零多餘步驟、絕對不卡住！
+  if (hideAppleBtn && events.length === 1) {
+    const url = googleCalURL(events[0]);
+    const w = window.open(url, "_blank", "noopener");
+    if (!w) location.href = url;
+    return;
+  }
+
   const icsText = buildICS(events);
   const icsDataUrl = "data:text/calendar;charset=utf-8," + encodeURIComponent(icsText);
   const single = events.length === 1;
   const gcalBlock = single
     ? `<a class="btn" style="display:block;text-align:center;text-decoration:none;width:100%" href="${esc(googleCalURL(events[0]))}" target="_blank" rel="noopener">📆 加到 Google 日曆</a>`
-    : `<div class="card" style="margin:8px 0"><div style="font-weight:700;font-size:14px;margin-bottom:6px">📆 加到 Google 日曆</div>${events.map(ev => {
+    : `<div class="card" style="margin:8px 0"><div style="font-weight:700;font-size:14px;margin-bottom:6px">📆 點一下直接加到 Google 日曆</div>${events.map(ev => {
         const { startD } = eventRange(ev);
         const when = `${startD.getMonth() + 1}/${startD.getDate()} ${pad(startD.getHours())}:${pad(startD.getMinutes())}`;
         return `<div class="item"><div class="body"><div class="t">${esc(ev.summary)}</div><div class="mini">${esc(when)}</div></div><a class="btn small" style="text-decoration:none" href="${esc(googleCalURL(ev))}" target="_blank" rel="noopener">加入</a></div>`;
@@ -3380,9 +3472,28 @@ function openCalendarAddSheet(events) {
   openSheet(`<h3>📅 加入我的行事曆 <button class="iconbtn" id="x">✕</button></h3>
     <div class="card" style="margin-top:0"><div class="hint">${previewHtml}</div></div>
     ${gcalBlock}
-    <a class="btn ghost" style="display:block;text-align:center;text-decoration:none;width:100%;margin-top:10px" id="icsDirect" href="${icsDataUrl}">🍎 加到 iPhone 內建行事曆（${events.length} 筆）</a>
-    <div class="hint" style="margin-top:10px">點上面任一顆就能直接打開行事曆按「加入／儲存」（若在主畫面點 🍎 沒反應，改用 Safari 開網頁或點 Google 日曆即可）。</div>`);
+    ${hideAppleBtn ? "" : `<a class="btn ghost" style="display:block;text-align:center;text-decoration:none;width:100%;margin-top:10px" id="icsDirect" href="${icsDataUrl}">🍎 加到 iPhone／Mac 內建行事曆（${events.length} 筆）</a>`}
+    <div class="hint" style="margin-top:10px">${hideAppleBtn ? "點上方即可直接打開你的 Google 日曆按「儲存」（記住登入後不用每次重登）。" : "點上面任一顆就能直接打開行事曆按「加入／儲存」。"}</div>`);
   $("#x").onclick = closeSheet;
+}
+
+/* ========== 本機顯示偏好（深淺模式與字體大小） ========== */
+const THEME_LS = "voicetodo_theme_v1";
+const FONT_LS = "voicetodo_font_v1";
+function getThemePref() { try { return localStorage.getItem(THEME_LS) || "auto"; } catch (e) { return "auto"; } }
+function getFontPref() { try { return localStorage.getItem(FONT_LS) || "normal"; } catch (e) { return "normal"; } }
+function applyDisplayPrefs(theme, font) {
+  const th = theme ?? getThemePref();
+  const fn = font ?? getFontPref();
+  try {
+    if (theme != null) localStorage.setItem(THEME_LS, th);
+    if (font != null) localStorage.setItem(FONT_LS, fn);
+  } catch (e) {}
+  const root = document.documentElement;
+  if (th === "light" || th === "dark") root.setAttribute("data-theme", th);
+  else root.removeAttribute("data-theme");
+  if (fn === "large") root.setAttribute("data-font", "large");
+  else root.removeAttribute("data-font");
 }
 function exportTasksToICS(list) {
   const events = list.map(t => {
@@ -3476,6 +3587,7 @@ function saveArchiveFile(file){const a=document.createElement("a");a.href=URL.cr
 function attachArchive(parent,label,fn){archiveButton(parent,label,fn);}
 
 /* ========== 啟動 ========== */
+applyDisplayPrefs();
 loadLocal();
 ensureSeeds();
 generateRecurring();
